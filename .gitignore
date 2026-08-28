@@ -16,6 +16,7 @@ reference
 config.toml
 data/
 logs/
+launchd/*.generated.plist
 
 # Mac OSX files
 .DS_Store

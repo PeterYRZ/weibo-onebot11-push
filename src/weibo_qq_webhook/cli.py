@@ -10,6 +10,7 @@ import argparse
 import logging
 import re
 import sys
+from logging.handlers import RotatingFileHandler
 
 # 微博图床尺寸段:原图 large / 数字档 mw2000,mw690... / 其他档位
 _SINAIMG_SIZE_RE = re.compile(
@@ -114,11 +115,22 @@ def main(argv: list[str] | None = None) -> int:
             cfg, app=dataclasses.replace(cfg.app, dry_run=True)
         )
 
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else getattr(logging, cfg.app.log_level),
-        format="%(asctime)s [%(levelname)s] [%(name)s] %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
+    level = logging.DEBUG if args.verbose else getattr(logging, cfg.app.log_level)
+    log_format = "%(asctime)s [%(levelname)s] [%(name)s] %(message)s"
+    date_format = "%Y-%m-%d %H:%M:%S"
+    logging.basicConfig(level=level, format=log_format, datefmt=date_format)
+    # 文件日志:logs/app.log,5MB × 3 轮转,UTF-8(02 文档 §8)
+    log_dir = cfg.base_dir / "logs"
+    log_dir.mkdir(exist_ok=True)
+    file_handler = RotatingFileHandler(
+        log_dir / "app.log",
+        maxBytes=5 * 1024 * 1024,
+        backupCount=3,
+        encoding="utf-8",
     )
+    file_handler.setLevel(level)
+    file_handler.setFormatter(logging.Formatter(log_format, datefmt=date_format))
+    logging.getLogger().addHandler(file_handler)
     # crawl4weibo 自带 handler,禁止向上传播避免日志重复
     logging.getLogger("crawl4weibo").propagate = False
     return run(cfg)

@@ -90,28 +90,29 @@
 
 ## 阶段 4:配置与调度(0.5 天)
 
-**目标**:双平台部署资产齐备。
+**目标**:双平台部署资产齐备 + 日志落盘 + Windows 部署指南。
 
 任务:
-1. `config.example.toml` 入库(02 §3 全文);`config.toml`、`data/`、`logs/` 进 .gitignore
-2. macOS:`launchd/com.weibo.qq-webhook.plist` + `scripts/install_launchd.sh` + `scripts/run.sh`(02 §7.1)
-3. Windows:`scripts/install_schtasks.ps1` + `scripts/run.ps1`(02 §7.2)
-4. 日志双 handler(02 §8)
+1. `config.example.toml` 入库(02 §3 全文);`config.toml`、`data/`、`logs/`、`launchd/*.generated.plist` 进 .gitignore
+2. macOS:`launchd/com.weibo.qq-webhook.plist`(占位符模板)+ `scripts/install_launchd.sh`(sed 替换、load/unload、--interval)+ `scripts/run.sh`(02 §7.1)
+3. Windows:`scripts/setup_windows.ps1`(uv/venv 自动选择、chromium 国内镜像)+ `scripts/install_schtasks.ps1`(/sc minute、-Interval、-Uninstall)+ `scripts/run.ps1`(02 §7.2)
+4. 日志落盘:控制台 + `logs/app.log` RotatingFileHandler(5MB × 3,UTF-8;02 §8)
+5. `development/04-deployment.md`:Windows 部署步骤、阶段 5 联调 checklist、问题排查表、双平台差异对照
 
 验收:
-- macOS:`launchctl list | grep weibo` 可见;`launchctl kickstart` 后 logs/ 有运行记录;停掉 OneBot 触发一轮 → `pushed=0`、`push_error` 有值;恢复 OneBot 后下次触发自动补推
-- Windows(部署机复验):`schtasks /query /tn weibo-qq-webhook` 可见;`schtasks /run` 后 logs/ 有记录;任务在目标用户会话下可运行(如有登录态要求,记录说明或改用 `/sc onlogon`)
+- macOS(**本机已验,2026-08-28**):`bash -n` 语法通过;launchd 安装 → `launchctl list | grep weibo` 可见 → `kickstart` 触发 → `logs/app.log` 落盘 → 卸载清理
+- Windows(部署机复验,步骤见 04-deployment.md):`schtasks /query /tn weibo-qq-webhook` 可见;`schtasks /run` 后 logs/ 有记录;任务在目标用户会话下可运行(如有登录态要求,记录说明或改用 `/sc onlogon`)
 
-## 阶段 5:真实联调(1 天)
+## 阶段 5:真实联调(1 天,在 Windows 部署机上执行)
 
-**目标**:真实环境全链路验证。
+**目标**:真实环境全链路验证。详细步骤、checklist 与排查表见 [04-deployment.md](./04-deployment.md)。
 
 任务:
-1. 真实 OneBot 实现(go-cqhttp / NapCat 等)+ 真实 QQ 号
+1. 按 04-deployment.md 完成 Windows 部署(setup → 试运行 → 调度安装)
 2. 矩阵:私聊 / 群聊 × 图片 file / base64 / url 各验一次
 3. 保留策略:设 `keep=5` 拉 10 条 → 库内仅 5 条(且 pushed=0 的记录不被裁)
 4. 完整周期:调度间隔 10 分钟观察 2–3 轮,确认无重复、无漏推
-5. Windows 部署机:复验阶段 4 验收项 + 一轮真实推送
+5. 失败重试:停 OneBot 触发一轮 → 恢复后自动补推
 
 验收:QQ 端收到与用户给定格式**逐字一致**的消息(标题/空行/正文/图片顺序/URL);连续 3 轮无重复推送。
 

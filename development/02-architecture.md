@@ -312,9 +312,9 @@ schtasks /delete /tn weibo-qq-webhook   # 删除
 
 ## 8. 日志
 
-- logging 双 handler:控制台(WARNING+)+ `logs/app.log`(INFO+,RotatingFileHandler 5MB × 3)
-- 关键事件:每轮开始/结束与耗时、每账户新帖数、每次推送成功/失败(retcode 与错误)、重推、裁剪条数
-- 格式统一:`2026-08-27 10:30:00 [INFO] [runner] 账户 明日方舟终末地:新帖 2 条,推送成功 2 条`
+- 双 handler,级别均为 `app.log_level`(默认 INFO):控制台 + `logs/app.log`(RotatingFileHandler 5MB × 3,UTF-8,目录自动创建)
+- 关键事件:每账户新帖数、每次推送成功/失败(retcode 与错误)、重推、裁剪条数、dry-run 预览
+- 格式统一:`2026-08-28 10:30:00 [INFO] [runner] 账户 明日方舟终末地:本轮新帖 2 条,入库 2 条,裁剪 0 条`
 
 ## 9. 决策记录(ADR)
 
