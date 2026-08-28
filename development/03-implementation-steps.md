@@ -1,0 +1,139 @@
+# 实施步骤:微博 → OneBot11 推送工具
+
+> 前置阅读:[01-feasibility.md](./01-feasibility.md)、[02-architecture.md](./02-architecture.md)
+> 原则:每阶段可独立验收;阶段 3 完成后即可在 macOS 开发机上跑通全链路;阶段 5 在 Windows 部署机复验。
+
+## 阶段总览(预估 ~4 人日)
+
+| 阶段 | 内容 | 预估 | 里程碑 |
+|---|---|---|---|
+| 0 | 依赖与摸底 | 0.5 天 | 无 Cookie 拉取成功,字段符合 01 文档结论 |
+| 1 | 存储层 | 0.5 天 | pytest 通过,表结构与 02 §4.1 一致 |
+| 2 | 增量拉取 | 1 天 | 连跑两次,第二次 0 新帖 |
+| 3 | OneBot 推送 | 1 天 | mock 假服务器收到格式正确的消息 |
+| 4 | 配置与调度 | 0.5 天 | macOS launchd + Windows schtasks 均可触发 |
+| 5 | 真实联调 | 1 天 | QQ 收到与用户给定格式一致的消息 |
+
+---
+
+## 阶段 0:依赖与摸底(0.5 天)
+
+**目标**:环境就绪 + 落地验证 01 文档中的事实结论。
+
+任务:
+1. 改造 [pyproject.toml](../pyproject.toml):
+   - `[build-system]` 用 hatchling
+   - `dependencies = ["crawl4weibo==0.5.2"]`(pin 版本保可复现)
+   - `[project.scripts] weibo-qq-webhook = "weibo_qq_webhook.cli:main"`
+   - `[tool.hatch.build.targets.wheel] packages = ["src/weibo_qq_webhook"]`
+2. 删除模板 [main.py](../main.py),建 `src/weibo_qq_webhook/` 骨架(`__init__.py`、`__main__.py`、`cli.py` 含 `--probe <uid>` 摸底子命令,支持 `--login-cookies` / `--cookie-storage PATH` / `--no-browser-cookies` / `--expand` / `--count`)
+3. `uv sync`(生成 uv.lock);安装 chromium:`PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright uv run playwright install chromium`(国内网络直连官方 CDN 会卡住)
+
+验收(macOS,**已于 2026-08-28 完成**):
+- `uv run python -m weibo_qq_webhook --probe 7745672941 --login-cookies --cookie-storage reference/weibo_storage_state.json` 成功拉取第 1 页 11 条,字段核实:id / bid / user_id / created_at(带时区)/ pic_urls 齐全,与 01 文档结论一致
+- 实测修正(已回写 01/02 文档):① URL 用 mid 构造 `https://weibo.com/{uid}/{id}`,与用户示例逐字一致;② pic_urls 为 `mw2000` 档,尺寸替换用正则;③ 时间线含置顶帖 → 增量算法改为整页粒度(02 §4.2);④ 纯 requests 方式被 432 拦截 → 必须浏览器 cookie 方式;⑤ 单帖解析失败不中断(12 条中 1 条失败仅记日志)
+- 登录态获取流程:`WeiboClient(login_cookies=True)` headful 手动登录一次 → 持久化到 `~/.crawl4weibo/weibo_storage_state.json`,之后每轮复用(项目内另存一份于 reference/ 供开发测试)
+
+## 阶段 1:存储层(0.5 天)
+
+**目标**:config + storage 就绪,可单测。
+
+任务:
+1. `config.py`:tomllib 加载;dataclass 校验(枚举 `image.mode`、`onebot.message_type`;数值范围);相对路径以 config.toml 所在目录为锚解析(02 §2 跨平台约定)
+2. `storage.py`:
+   - `init_schema()` —— DDL 见 02 §4.1
+   - `known_ids(uid) -> set[str]`
+   - `insert_post(post, uid)`(INSERT OR IGNORE)
+   - `retention(uid, keep, keep_all)` —— 02 §4.3(只裁 pushed=1),含缓存图片清理钩子
+   - `pending_posts() -> list[dict]`、`mark_pushed(id)`、`mark_failed(id, error)`
+3. `tests/test_storage.py`(pytest,tmp_path 建库):插入幂等、known_ids、裁剪边界(keep=N 时恰好 N 条;pushed=0 不被裁)、状态流转
+
+验收(macOS):`uv run pytest` 全绿;`sqlite3 data/weibo.db ".schema posts"` 与 02 §4.1 一致。
+
+## 阶段 2:增量拉取(1 天)
+
+**目标**:增量算法 + 文本清洗,连跑不重不漏。
+
+任务:
+1. `weibo_client.py`:
+   - `fetch_new_posts(uid, known, max_pages)` —— 02 §4.2 算法(撞见即停、页间去重、空页终止)
+   - 首次/常规页数区分(读配置 `first_run_pages` / `poll_pages`,由 runner 传入)
+   - `clean_text(html)` —— `<br>`→`\n`、去标签、`html.unescape`、压缩空白(02 §5)
+   - 异常处理:`RateLimitError` 依赖库内置重试;`NetworkError` 记日志跳过该账户,不中断其他账户
+2. `tests/test_incremental.py`:fake client 桩测试**整页粒度停止(含置顶帖场景:第 1 页 = [已见置顶, 新帖, 旧帖] 必须继续收集新帖,不能在第 0 位终止)**、页间去重、空页终止、首次/常规页数差异
+3. `runner.py` 骨架:加载配置 → 逐账户 fetch → insert → retention → 打印本轮摘要
+
+验收(macOS):对真实账户连跑两次,第二次输出 0 新帖;预置"已见 id"验证提前终止;首次运行按 `first_run_pages=1` 只建库不推送。
+
+## 阶段 3:OneBot 推送(1 天)
+
+**目标**:消息组装 + 推送 + 失败重试闭环。
+
+任务:
+1. `message_builder.py`:02 §5 组装规则(标题/空行/正文/图片顺序/URL 开关)+ 拆分逻辑 + 尺寸替换;`tests/test_message_builder.py`
+2. `onebot.py`:02 §6 契约(requests、Bearer 鉴权、超时、retcode 判定)
+3. `tests/mock_onebot_server.py`:Python `http.server` 假 OneBot,监听 127.0.0.1:5700,打印收到的完整 body,返回 `{"status":"ok","retcode":0,"data":{"message_id":1}}`;支持 `--fail` 模式返回失败
+4. `push.py`:pending 遍历 → 图片三模式下载(file/base64/url)→ 多块发送 → 成功/失败标记;`dry_run` 分支只打印组装结果
+5. `cli.py` 收口:`--config / --dry-run / --verbose`
+
+验收(macOS):
+- 起 mock server,`--dry-run` 只存不推
+- 正常跑一轮,mock 收到与用户格式逐字段一致的消息段数组(标题、空行、正文、图片序、URL)
+- `--fail` 模式下 `push_error` 有值、`push_attempts` 递增;恢复 ok 后下轮自动补推
+- 图片 file / base64 / url 三模式各验一次
+
+## 阶段 4:配置与调度(0.5 天)
+
+**目标**:双平台部署资产齐备。
+
+任务:
+1. `config.example.toml` 入库(02 §3 全文);`config.toml`、`data/`、`logs/` 进 .gitignore
+2. macOS:`launchd/com.weibo.qq-webhook.plist` + `scripts/install_launchd.sh` + `scripts/run.sh`(02 §7.1)
+3. Windows:`scripts/install_schtasks.ps1` + `scripts/run.ps1`(02 §7.2)
+4. 日志双 handler(02 §8)
+
+验收:
+- macOS:`launchctl list | grep weibo` 可见;`launchctl kickstart` 后 logs/ 有运行记录;停掉 OneBot 触发一轮 → `pushed=0`、`push_error` 有值;恢复 OneBot 后下次触发自动补推
+- Windows(部署机复验):`schtasks /query /tn weibo-qq-webhook` 可见;`schtasks /run` 后 logs/ 有记录;任务在目标用户会话下可运行(如有登录态要求,记录说明或改用 `/sc onlogon`)
+
+## 阶段 5:真实联调(1 天)
+
+**目标**:真实环境全链路验证。
+
+任务:
+1. 真实 OneBot 实现(go-cqhttp / NapCat 等)+ 真实 QQ 号
+2. 矩阵:私聊 / 群聊 × 图片 file / base64 / url 各验一次
+3. 保留策略:设 `keep=5` 拉 10 条 → 库内仅 5 条(且 pushed=0 的记录不被裁)
+4. 完整周期:调度间隔 10 分钟观察 2–3 轮,确认无重复、无漏推
+5. Windows 部署机:复验阶段 4 验收项 + 一轮真实推送
+
+验收:QQ 端收到与用户给定格式**逐字一致**的消息(标题/空行/正文/图片顺序/URL);连续 3 轮无重复推送。
+
+---
+
+## 验证方案汇总(各阶段通用)
+
+| 手段 | 用途 |
+|---|---|
+| `tests/mock_onebot_server.py` | 无需真 QQ,校验消息段结构、鉴权、限速 API 响应、失败重试 |
+| `--dry-run` | 只抓取入库不推送,隔离排查抓取层 |
+| `sqlite3 data/weibo.db "select uid,count(*),sum(pushed) from posts group by uid"` | 核对入库与推送覆盖 |
+| `launchctl kickstart` / `schtasks /run` | 验证调度触发与日志落盘 |
+| `--verbose` 日志 | 每轮摘要:新帖数、推送成功/失败、重推 |
+
+## 交付物清单(按阶段)
+
+| 阶段 | 交付文件 |
+|---|---|
+| 0 | `pyproject.toml`(改造)、`uv.lock`、`src/weibo_qq_webhook/{__init__,__main__,cli}.py`(probe) |
+| 1 | `config.py`、`storage.py`、`tests/test_storage.py` |
+| 2 | `weibo_client.py`、`runner.py` 骨架、`tests/test_incremental.py` |
+| 3 | `message_builder.py`、`onebot.py`、`push.py`、`tests/mock_onebot_server.py`、`tests/test_message_builder.py` |
+| 4 | `config.example.toml`、`launchd/com.weibo.qq-webhook.plist`、`scripts/*`、日志配置 |
+| 5 | 联调报告(矩阵 checklist) |
+
+## 风险回滚点
+
+- 阶段 0 失败(3.14 兼容):`.python-version` → 3.13,`uv sync` 重试
+- 阶段 2 反爬加剧(432 频发):启用 Playwright Cookie 登录态(`login_cookies=True` + chromium,国内网络安装走 npmmirror 镜像),或降低频率至 15 分钟
+- 阶段 5 file 模式路径问题(OneBot 实现不接受裸绝对路径):改 `image.file_uri = true`,或切换 `image.mode = "base64"`
