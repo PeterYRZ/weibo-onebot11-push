@@ -87,6 +87,25 @@ db_path = "/abs/data.db"
     assert cfg.app.db_path == Path("/abs/data.db")
 
 
+def test_weibo_defaults(tmp_path):
+    p = write_config(tmp_path, "[[accounts]]\nuid = '1'\n")
+    cfg = Config.load(p)
+    assert cfg.weibo.login_cookies is True
+    assert (
+        cfg.weibo.cookie_storage_path
+        == Path.home() / ".crawl4weibo" / "weibo_storage_state.json"
+    )
+
+
+def test_weibo_custom_relative_path(tmp_path):
+    p = write_config(
+        tmp_path,
+        "[[accounts]]\nuid = '1'\n[weibo]\ncookie_storage_path = 'ref/state.json'\n",
+    )
+    cfg = Config.load(p)
+    assert cfg.weibo.cookie_storage_path == tmp_path / "ref" / "state.json"
+
+
 def test_missing_file_raises(tmp_path):
     with pytest.raises(ConfigError, match="配置文件不存在"):
         Config.load(tmp_path / "nope.toml")

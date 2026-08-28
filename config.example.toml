@@ -13,6 +13,10 @@ first_run_push = false           # 首次是否推送存量(false = 只建库)
 uid = "7745672941"
 name = "明日方舟终末地"           # 展示名;缺省时用接口返回的 screen_name
 
+[weibo]
+login_cookies = true             # 使用已登录 cookie(需 Playwright chromium)
+cookie_storage_path = "~/.crawl4weibo/weibo_storage_state.json"  # Playwright storage state
+
 [storage]
 keep = 100                       # 每账户保留最近 N 条
 keep_all = false                 # true = 全部保留,忽略 keep

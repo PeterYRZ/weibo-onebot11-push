@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import re
 import sys
 
@@ -98,8 +99,23 @@ def main(argv: list[str] | None = None) -> int:
             cookie_storage_path=args.cookie_storage,
         )
 
-    parser.error("当前阶段仅支持 --probe 摸底;完整流程在阶段 2/3 实现")
-    return 1
+    from .config import Config, ConfigError
+    from .runner import run
+
+    try:
+        cfg = Config.load(args.config)
+    except ConfigError as exc:
+        print(f"配置错误: {exc}", file=sys.stderr)
+        return 1
+
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else getattr(logging, cfg.app.log_level),
+        format="%(asctime)s [%(levelname)s] [%(name)s] %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+    # crawl4weibo 自带 handler,禁止向上传播避免日志重复
+    logging.getLogger("crawl4weibo").propagate = False
+    return run(cfg)
 
 
 if __name__ == "__main__":

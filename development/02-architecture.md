@@ -92,6 +92,10 @@ first_run_push = false           # 首次是否推送存量(false = 只建库)
 uid = "7745672941"
 name = "明日方舟终末地"           # 展示名;缺省时用接口返回的 screen_name
 
+[weibo]
+login_cookies = true             # 使用已登录 cookie(需 Playwright chromium)
+cookie_storage_path = "~/.crawl4weibo/weibo_storage_state.json"  # Playwright storage state
+
 [storage]
 keep = 100                       # 每账户保留最近 N 条
 keep_all = false                 # true = 全部保留,忽略 keep
@@ -137,6 +141,13 @@ CREATE TABLE IF NOT EXISTS posts (
 );
 CREATE INDEX IF NOT EXISTS idx_posts_uid_fetched ON posts(uid, fetched_at DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_pushed      ON posts(pushed);
+
+-- 已见过的 id,只增不裁:与 posts 分表,去重与保留裁剪解耦
+CREATE TABLE IF NOT EXISTS seen_ids (
+    uid TEXT NOT NULL,
+    id  TEXT NOT NULL,
+    PRIMARY KEY (uid, id)
+);
 ```
 
 要点:保留策略**不裁剪 pushed=0 的记录**(避免"待重推"被裁剪删掉,重试与裁剪互相打架)。
@@ -145,7 +156,7 @@ CREATE INDEX IF NOT EXISTS idx_posts_pushed      ON posts(pushed);
 
 ```
 fetch_new_posts(uid):
-    known = storage.known_ids(uid)            # 该 uid 全部已存 id 的 set(内存)
+    known = storage.known_ids(uid)            # posts ∪ seen_ids 的 set(内存)
     pages = first_run_pages if 库中无该 uid 记录 else poll_pages
     new_posts = []
     for page in 1..pages:
@@ -160,9 +171,10 @@ fetch_new_posts(uid):
 
 - **为什么按整页停止而非页内"撞见即停"**:实测时间线顺序为 [置顶帖(时间更早), 最新, …, 更旧]。置顶帖恒在 known 中,若页内第 0 位撞见已见 id 即返回,每轮都会在置顶帖处终止而漏掉其后的新帖
 - 正确性:known 是时间线的连续前缀(置顶之后),整页无新帖说明已进入已知前缀,后续页不可能有新帖
+- **known = posts ∪ seen_ids**:seen_ids 只增不裁。保留裁剪会删掉 posts 记录,若去重只依赖 posts,被裁的旧帖会在下一轮"重现"并被重推(keep < 每轮页数×页容量时必然发生);seen_ids 使去重与裁剪解耦,实测验证(删 posts 记录后重跑仍 0 新帖)
 - 复杂度:每账户每轮 ≤ `poll_pages` 次请求;`expand=True` 展开长文时每帖另有库内 1–3s 延迟
-- 首次运行语义:`first_run_pages=1` + `first_run_push=false` → 只把最近 1 页入库建立基线,**不推送**,从第二轮开始只推增量
-- 容错:单帖解析失败时库仅记 ERROR 日志、其余帖正常返回,不需特殊处理
+- 首次运行语义:`first_run_pages=1` + `first_run_push=false` → 只把最近 1 页入库,基线直接置 `pushed=1`(不进待推队列),从第二轮开始只推增量
+- 容错:单帖解析失败时库仅记 ERROR 日志、其余帖正常返回,不需特殊处理;某页拉取异常(CrawlError)时本轮放弃该账户,已收集的新帖保留,下轮调度自动续拉
 
 ### 4.3 保留裁剪(每次入库后执行)
 
@@ -316,3 +328,4 @@ schtasks /delete /tn weibo-qq-webhook   # 删除
 | 6 | 整帖重推(多块消息) | 状态模型简单;重复推送可接受且有日志可观测 | 逐块状态(复杂度不值) |
 | 7 | 默认 file 图片模式 | 同机部署最稳、零体积膨胀 | base64(体积 +33%)/ url(依赖 OneBot 端网络) |
 | 8 | 保留策略不裁 pushed=0 | 重试与裁剪互不干扰 | 一刀切裁剪(会丢待推消息) |
+| 9 | seen_ids 只增不裁,与 posts 分表 | 去重与保留裁剪解耦:被裁的旧帖不会"重现"为重推;体积极小(每账户约每年万行量级) | known 仅从 posts 取(裁剪后旧帖重推);时间水位线(同秒帖漏判) |

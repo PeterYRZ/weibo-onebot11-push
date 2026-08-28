@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, Sequence
@@ -23,6 +24,14 @@ CREATE TABLE IF NOT EXISTS posts (
 );
 CREATE INDEX IF NOT EXISTS idx_posts_uid_fetched ON posts(uid, fetched_at DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_pushed      ON posts(pushed);
+
+-- 已见过的 id,只增不裁:保留裁剪可能删掉 posts 记录,
+-- 但已见过的 id 仍算"已知",防止旧帖被裁剪后再次当作新帖重推
+CREATE TABLE IF NOT EXISTS seen_ids (
+    uid TEXT NOT NULL,
+    id  TEXT NOT NULL,
+    PRIMARY KEY (uid, id)
+);
 """
 
 
@@ -63,21 +72,41 @@ class Storage:
     # ---------- 去重与入库 ----------
 
     def known_ids(self, uid: str) -> set[str]:
-        """该账户全部已存 id 的 set,供增量算法做内存去重。"""
-        rows = self._conn.execute("SELECT id FROM posts WHERE uid = ?", (uid,))
-        return {r["id"] for r in rows}
+        """该账户已见过的全部 id = posts 表 ∪ seen_ids 表,供增量算法做内存去重。"""
+        ids = {
+            r["id"]
+            for r in self._conn.execute("SELECT id FROM posts WHERE uid = ?", (uid,))
+        }
+        ids |= {
+            r["id"]
+            for r in self._conn.execute("SELECT id FROM seen_ids WHERE uid = ?", (uid,))
+        }
+        return ids
+
+    def record_seen(self, uid: str, ids: Iterable[str]) -> None:
+        """把本轮拉取到的 id 记入 seen_ids(已存在则忽略)。"""
+        self._conn.executemany(
+            "INSERT OR IGNORE INTO seen_ids (uid, id) VALUES (?, ?)",
+            [(uid, i) for i in ids],
+        )
+        self._conn.commit()
 
     def insert_post(
-        self, post: PostLike, uid: str, fetched_at: str | None = None
+        self,
+        post: PostLike,
+        uid: str,
+        fetched_at: str | None = None,
+        pushed: int = 0,
     ) -> bool:
         """入库一条微博;id 已存在时忽略。返回是否为新插入。
 
         fetched_at 仅供测试注入固定时间,生产用当前时间。
+        pushed=1 用于首次建库基线(first_run_push=false 时首轮存量不推送)。
         """
         cur = self._conn.execute(
             "INSERT OR IGNORE INTO posts "
-            "(id, uid, bid, text, created_at, pic_urls, fetched_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "(id, uid, bid, text, created_at, pic_urls, fetched_at, pushed) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 post.id,
                 uid,
@@ -86,6 +115,7 @@ class Storage:
                 post.created_at.isoformat() if post.created_at else None,
                 json.dumps(list(post.pic_urls), ensure_ascii=False),
                 fetched_at if fetched_at is not None else _now_iso(),
+                pushed,
             ),
         )
         self._conn.commit()

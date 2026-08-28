@@ -43,6 +43,12 @@ class AccountConfig:
 
 
 @dataclass(frozen=True)
+class WeiboConfig:
+    login_cookies: bool
+    cookie_storage_path: Path
+
+
+@dataclass(frozen=True)
 class StorageConfig:
     keep: int
     keep_all: bool
@@ -80,6 +86,7 @@ class Config:
     base_dir: Path
     app: AppConfig
     accounts: tuple[AccountConfig, ...]
+    weibo: WeiboConfig
     storage: StorageConfig
     onebot: OneBotConfig
     image: ImageConfig
@@ -118,6 +125,20 @@ class Config:
         for a in accounts:
             if not a.uid:
                 raise ConfigError("accounts.uid 不能为空")
+
+        weibo_raw = raw.get("weibo", {})
+        weibo = WeiboConfig(
+            login_cookies=bool(weibo_raw.get("login_cookies", True)),
+            cookie_storage_path=_resolve(
+                base,
+                Path(
+                    weibo_raw.get(
+                        "cookie_storage_path",
+                        "~/.crawl4weibo/weibo_storage_state.json",
+                    )
+                ).expanduser(),
+            ),
+        )
 
         storage_raw = raw.get("storage", {})
         storage = StorageConfig(
@@ -170,6 +191,7 @@ class Config:
             base_dir=base,
             app=app,
             accounts=accounts,
+            weibo=weibo,
             storage=storage,
             onebot=onebot,
             image=image,

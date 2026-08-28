@@ -56,14 +56,18 @@
 
 任务:
 1. `weibo_client.py`:
-   - `fetch_new_posts(uid, known, max_pages)` —— 02 §4.2 算法(撞见即停、页间去重、空页终止)
-   - 首次/常规页数区分(读配置 `first_run_pages` / `poll_pages`,由 runner 传入)
-   - `clean_text(html)` —— `<br>`→`\n`、去标签、`html.unescape`、压缩空白(02 §5)
-   - 异常处理:`RateLimitError` 依赖库内置重试;`NetworkError` 记日志跳过该账户,不中断其他账户
-2. `tests/test_incremental.py`:fake client 桩测试**整页粒度停止(含置顶帖场景:第 1 页 = [已见置顶, 新帖, 旧帖] 必须继续收集新帖,不能在第 0 位终止)**、页间去重、空页终止、首次/常规页数差异
-3. `runner.py` 骨架:加载配置 → 逐账户 fetch → insert → retention → 打印本轮摘要
+   - `fetch_new_posts(uid, known, max_pages)` —— 02 §4.2 算法(整页粒度停止、页间去重、空页终止)
+   - `clean_text(html)` —— `<br>`→`\n`、去标签、emoji `<img>` 保留 alt、`html.unescape`、压缩空白(02 §5)
+   - `create_client(cfg)` —— 按 `[weibo]` 配置构造客户端(登录态复用 storage state)
+   - 异常处理:拉取异常(CrawlError,含 RateLimitError/NetworkError)记日志放弃该账户本轮,已收集的新帖保留,下轮自动续拉
+2. `storage.py` 扩展:`seen_ids` 表(只增不裁)+ `record_seen`;`known_ids = posts ∪ seen_ids`;`insert_post` 支持 `pushed=1`(首次建库基线不进待推队列)
+3. `tests/test_incremental.py`:fake client 桩测试**整页粒度停止(含置顶帖场景:第 1 页 = [已见置顶, 新帖, 旧帖] 必须继续收集新帖,不能在第 0 位终止)**、页间去重、空页终止、max_pages 上限、异常中断保留已收集、clean_text 各规则
+4. `runner.py` 骨架:加载配置 → 逐账户 fetch → 清洗入库 → record_seen → retention → 打印本轮摘要;首次/常规页数区分(`first_run_pages`/`poll_pages`)
 
-验收(macOS):对真实账户连跑两次,第二次输出 0 新帖;预置"已见 id"验证提前终止;首次运行按 `first_run_pages=1` 只建库不推送。
+验收(macOS,**已于 2026-08-28 完成**):
+- `uv run pytest`:48 passed
+- 真实账户连跑两次:第 1 次(首次)新帖 11 条全部入库建基线(pushed=1,不推送);第 2 次 0 新帖
+- seen_ids 防重现实测:删除 1 条 posts 记录后重跑仍 0 新帖(被裁/被删的旧帖不会重现为重推)
 
 ## 阶段 3:OneBot 推送(1 天)
 

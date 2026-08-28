@@ -154,3 +154,32 @@ def test_retention_scoped_by_uid(storage):
     deleted = storage.retention("A", keep=0, keep_all=False)
     assert deleted == ["a"]
     assert storage.known_ids("B") == {"b"}
+
+
+# ---------- seen_ids(裁剪后旧帖不重现) ----------
+
+
+def test_known_ids_includes_seen_only_ids(storage):
+    storage.record_seen("A", ["1", "2"])
+    assert storage.known_ids("A") == {"1", "2"}
+
+
+def test_record_seen_idempotent(storage):
+    storage.record_seen("A", ["1"])
+    storage.record_seen("A", ["1", "2"])
+    assert storage.known_ids("A") == {"1", "2"}
+
+
+def test_retention_does_not_resurrect_seen_posts(storage):
+    """核心场景:帖子被裁剪后,seen_ids 仍让它算"已知",不会被重推。"""
+    storage.insert_post(make_post("1"), uid="A")
+    storage.record_seen("A", ["1"])
+    storage.mark_pushed("1")
+    storage.retention("A", keep=0, keep_all=False)  # posts 里已无 "1"
+    assert storage.known_ids("A") == {"1"}
+
+
+def test_insert_with_pushed_flag(storage):
+    """首次建库基线:pushed=1 直接入库,不进入待推队列。"""
+    storage.insert_post(make_post("1"), uid="A", pushed=1)
+    assert storage.pending_posts() == []
