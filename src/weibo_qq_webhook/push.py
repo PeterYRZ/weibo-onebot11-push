@@ -91,6 +91,32 @@ def push_pending(
     if not pending:
         return {"ok": 0, "failed": 0}
     targets = cfg.onebot
+    name_by_uid = {a.uid: (a.name or a.uid) for a in cfg.accounts}
+
+    if cfg.app.dry_run:
+        # 预览模式:不下载图片、不发送、不改状态,也不要求 target_id 已配置
+        for row in pending:
+            fields = [resize_image_url(u, cfg.image.size) for u in row["pic_urls"]]
+            blocks = build_messages(
+                text=row["text"],
+                pic_urls=row["pic_urls"],
+                post_id=row["id"],
+                user_id=row["uid"],
+                account_name=name_by_uid.get(row["uid"], row["uid"]),
+                image_fields=fields,
+                image_cfg=cfg.image,
+                message_cfg=cfg.message,
+            )
+            logger.info(
+                "[dry-run] 帖子 %s 将发送 %d 块消息 × %d 个目标",
+                row["id"],
+                len(blocks),
+                len(targets),
+            )
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug("[dry-run] 消息内容: %s", blocks)
+        return {"ok": 0, "failed": 0}
+
     if any(t.target_id == 0 for t in targets):
         raise ConfigError(
             "onebot.target_id 未配置(0),无法推送;若只想建库请用 --dry-run"
@@ -99,13 +125,9 @@ def push_pending(
         sender = lambda target, segs: send_msg(target, segs)  # noqa: E731
 
     target_keys = {target_key(t) for t in targets}
-    name_by_uid = {a.uid: (a.name or a.uid) for a in cfg.accounts}
     stats = {"ok": 0, "failed": 0}
     for row in pending:
-        if cfg.app.dry_run:
-            fields = [resize_image_url(u, cfg.image.size) for u in row["pic_urls"]]
-        else:
-            fields = _image_fields(cfg, row)
+        fields = _image_fields(cfg, row)
         blocks = build_messages(
             text=row["text"],
             pic_urls=row["pic_urls"],
@@ -116,16 +138,6 @@ def push_pending(
             image_cfg=cfg.image,
             message_cfg=cfg.message,
         )
-        if cfg.app.dry_run:
-            logger.info(
-                "[dry-run] 帖子 %s 将发送 %d 块消息 × %d 个目标",
-                row["id"],
-                len(blocks),
-                len(targets),
-            )
-            if logger.isEnabledFor(logging.DEBUG):
-                logger.debug("[dry-run] 消息内容: %s", blocks)
-            continue
         delivered = set(row["pushed_targets"])
         for target in targets:
             key = target_key(target)

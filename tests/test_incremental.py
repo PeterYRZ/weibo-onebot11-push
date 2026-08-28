@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from crawl4weibo import NetworkError, RateLimitError
 
-from weibo_qq_webhook.weibo_client import clean_text, fetch_new_posts
+from weibo_qq_webhook.weibo_client import clean_text, fetch_new_posts, filter_posts
 
 
 def make_post(pid: str, **overrides) -> SimpleNamespace:
@@ -132,3 +132,35 @@ def test_clean_text_strips_tail_link_labels():
     assert clean_text("正文 查看图片") == "正文"
     assert clean_text("正文 查看视频") == "正文"
     assert clean_text("正文 明日方舟终末地的微博视频") == "正文"
+
+
+# ---------- 排除正则过滤 ----------
+
+
+def test_filter_posts_no_patterns_keeps_all():
+    posts = [make_post("1"), make_post("2")]
+    kept, excluded = filter_posts(posts, [])
+    assert [p.id for p in kept] == ["1", "2"]
+    assert excluded == []
+
+
+def test_filter_posts_prefix_match():
+    posts = [
+        make_post("1", text="恭喜@幸运用户 获得奖品"),
+        make_post("2", text="正常推文"),
+    ]
+    kept, excluded = filter_posts(posts, ["^恭喜@"])
+    assert [p.id for p in kept] == ["2"]
+    assert [p.id for p in excluded] == ["1"]
+
+
+def test_filter_posts_multiple_patterns_search_semantics():
+    """search 语义(包含即命中)+ 多模式 + 顺序保持。"""
+    posts = [
+        make_post("1", text="转发本条参与抽奖"),
+        make_post("2", text="明日方舟 联动上线"),
+        make_post("3", text="恭喜@中奖啦"),
+    ]
+    kept, excluded = filter_posts(posts, ["抽奖", "^恭喜@"])
+    assert [p.id for p in kept] == ["2"]
+    assert [p.id for p in excluded] == ["1", "3"]

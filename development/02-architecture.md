@@ -91,6 +91,7 @@ first_run_push = false           # 首次是否推送存量(false = 只建库)
 [[accounts]]
 uid = "7745672941"
 name = "明日方舟终末地"           # 展示名;缺省时用接口返回的 screen_name
+# exclude_patterns = ["^恭喜@"]  # 可选:正则(匹配清洗后正文),命中则入库但不推送
 
 [weibo]
 login_cookies = true             # 使用已登录 cookie(需 Playwright chromium)
@@ -336,3 +337,4 @@ schtasks /delete /tn weibo-qq-webhook   # 删除
 | 8 | 保留策略不裁 pushed=0 | 重试与裁剪互不干扰 | 一刀切裁剪(会丢待推消息) |
 | 9 | seen_ids 只增不裁,与 posts 分表 | 去重与保留裁剪解耦:被裁的旧帖不会"重现"为重推;体积极小(每账户约每年万行量级) | known 仅从 posts 取(裁剪后旧帖重推);时间水位线(同秒帖漏判) |
 | 10 | 多目标按目标粒度送达追踪(pushed_targets JSON 列) | 部分目标失败时,下轮只补发未送达目标,已送达目标不重复 | 整帖级重推(部分失败造成重复消息);独立 deliveries 表(改动面更大) |
+| 11 | 排除正则按账户配置,过滤帖入库但置 pushed=1 | 过滤帖信息完整保留、永不推送;入库后自然被 known 覆盖,不重现、不干扰翻页 | 过滤帖不入库(信息丢失);过滤帖仅记 seen(同样丢失) |

@@ -12,6 +12,7 @@ first_run_push = false           # 首次是否推送存量(false = 只建库)
 [[accounts]]
 uid = "7745672941"
 name = "明日方舟终末地"           # 展示名;缺省时用接口返回的 screen_name
+# exclude_patterns = ["^恭喜@", "转发.*抽奖"]  # 正则(匹配清洗后正文):命中则入库但不推送
 
 [weibo]
 login_cookies = true             # 使用已登录 cookie(需 Playwright chromium)

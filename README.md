@@ -76,6 +76,7 @@ first_run_push = false           # 首次不推送存量(建议保持 false)
 [[accounts]]                     # 可配置多个账户,各自独立去重/裁剪
 uid = "7745672941"
 name = "明日方舟终末地"
+# exclude_patterns = ["^恭喜@"]  # 可选:正则(匹配清洗后正文),命中则入库但不推送
 
 [weibo]
 login_cookies = true             # 已登录 cookie(需 chromium)

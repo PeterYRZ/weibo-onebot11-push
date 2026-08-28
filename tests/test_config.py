@@ -173,6 +173,32 @@ def test_empty_uid_raises(tmp_path):
         Config.load(p)
 
 
+def test_exclude_patterns_parsed(tmp_path):
+    p = write_config(
+        tmp_path,
+        """
+[[accounts]]
+uid = "1"
+exclude_patterns = ["^恭喜@", "抽奖"]
+
+[[accounts]]
+uid = "2"
+""",
+    )
+    cfg = Config.load(p)
+    assert cfg.accounts[0].exclude_patterns == ("^恭喜@", "抽奖")
+    assert cfg.accounts[1].exclude_patterns == ()
+
+
+def test_invalid_exclude_pattern_raises(tmp_path):
+    p = write_config(
+        tmp_path,
+        '[[accounts]]\nuid = "1"\nexclude_patterns = ["^恭喜@", "[未闭合"]\n',
+    )
+    with pytest.raises(ConfigError, match="非法正则"):
+        Config.load(p)
+
+
 @pytest.mark.parametrize(
     ("body", "message"),
     [

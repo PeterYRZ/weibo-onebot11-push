@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import logging
 import re
+from collections.abc import Sequence
 from typing import Protocol
 
 from crawl4weibo import CrawlError, WeiboClient
@@ -19,6 +20,27 @@ class WeiboAPI(Protocol):
     """crawl4weibo 客户端的最小接口约定,便于测试注入桩。"""
 
     def get_user_posts(self, uid: str, page: int = 1, expand: bool = True) -> list[PostLike]: ...
+
+
+def filter_posts(
+    posts: Sequence[PostLike], exclude_patterns: Sequence[str]
+) -> tuple[list[PostLike], list[PostLike]]:
+    """按排除正则过滤:返回 (保留, 排除),顺序保持。
+
+    匹配用 re.search 语义(包含即命中,可用 ^ 锚定开头),
+    作用于清洗后的正文;patterns 为空时全部保留。
+    """
+    if not exclude_patterns:
+        return list(posts), []
+    compiled = [re.compile(p) for p in exclude_patterns]
+    kept: list[PostLike] = []
+    excluded: list[PostLike] = []
+    for post in posts:
+        if any(p.search(post.text) for p in compiled):
+            excluded.append(post)
+        else:
+            kept.append(post)
+    return kept, excluded
 
 
 def fetch_new_posts(
