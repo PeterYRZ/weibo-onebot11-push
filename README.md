@@ -62,6 +62,8 @@ powershell -ExecutionPolicy Bypass -File scripts\install_schtasks.ps1   # 安装
 schtasks /run /tn weibo-qq-webhook                                     # 手动触发
 ```
 
+部署后更新代码:项目以 editable 模式安装,**覆盖代码文件即生效**(无需重装);依赖变化时跑 `scripts\update_windows.ps1`。详见 [development/04-deployment.md](development/04-deployment.md) §2.1。
+
 ## 配置(config.toml)
 
 ```toml

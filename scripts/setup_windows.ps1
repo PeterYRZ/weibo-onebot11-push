@@ -12,10 +12,10 @@ try {
         uv sync
         if ($LASTEXITCODE -ne 0) { throw "uv sync 失败" }
     } else {
-        Write-Host "      未检测到 uv,使用 python venv + pip"
+        Write-Host "      未检测到 uv,使用 python venv + pip(editable 模式,代码更新即时生效)"
         if (-not (Test-Path ".venv")) { python -m venv .venv }
         & ".venv\Scripts\python.exe" -m pip install --upgrade pip
-        & ".venv\Scripts\python.exe" -m pip install .
+        & ".venv\Scripts\python.exe" -m pip install -e .
         if ($LASTEXITCODE -ne 0) { throw "pip install 失败" }
     }
 

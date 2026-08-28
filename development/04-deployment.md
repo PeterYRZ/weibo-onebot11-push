@@ -36,6 +36,19 @@ schtasks /query /tn weibo-qq-webhook
 
 日志落盘:`logs\app.log`(5MB × 3 轮转)。调度输出:`schtasks` 不捕获 stdout,以 app.log 为准。
 
+## 2.1 代码更新(部署后)
+
+项目以 **editable 模式**安装(setup_windows.ps1 已统一,uv 路径亦然),因此:
+
+| 场景 | 操作 |
+|---|---|
+| 日常更新代码 | 直接覆盖/拉取代码文件即可,**无需重装**,下一次任务触发自动用新代码;也可一条命令:`powershell -ExecutionPolicy Bypass -File scripts\update_windows.ps1`(git pull + 同步依赖) |
+| 依赖变化(如升级 crawl4weibo、pyproject 改动) | 运行 `scripts\update_windows.ps1`(或重跑 setup_windows.ps1) |
+| 不需要动的 | 计划任务(仍指向同一 python.exe)、config.toml、`data\weibo.db`、登录态 |
+| 更新后验证 | `schtasks /run /tn weibo-qq-webhook`,然后查看 `logs\app.log` |
+
+> 注意:如果安装时用的是无 uv 的 `pip install .` 旧路径(非 editable),首次更新前请重跑一次 setup_windows.ps1,此后即转为 editable 模式。
+
 ## 3. 阶段 5 真实联调 checklist
 
 | # | 项目 | 操作 | 预期 |
