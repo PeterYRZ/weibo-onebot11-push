@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS posts (
     created_at    TEXT,                  -- 微博发布时间 ISO8601
     pic_urls      TEXT NOT NULL DEFAULT '[]',  -- JSON 数组
     fetched_at    TEXT NOT NULL,         -- 本工具入库时间 ISO8601
-    pushed        INTEGER NOT NULL DEFAULT 0,  -- 0 = 待推,1 = 已推
+    pushed        INTEGER NOT NULL DEFAULT 0,  -- 0 = 待推,1 = 已推(全部目标送达)
+    pushed_targets TEXT NOT NULL DEFAULT '[]', -- JSON 数组:已送达的目标 key
     push_attempts INTEGER NOT NULL DEFAULT 0,
     push_error    TEXT
 );
@@ -58,7 +59,17 @@ class Storage:
         self._conn = sqlite3.connect(str(self.db_path))
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(SCHEMA)
+        self._migrate()
         self._conn.commit()
+
+    def _migrate(self) -> None:
+        """旧库迁移:为已存在的 posts 表补充新增列。"""
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(posts)")}
+        if "pushed_targets" not in cols:
+            self._conn.execute(
+                "ALTER TABLE posts ADD COLUMN pushed_targets"
+                " TEXT NOT NULL DEFAULT '[]'"
+            )
 
     def close(self) -> None:
         self._conn.close()
@@ -148,7 +159,7 @@ class Storage:
     # ---------- 推送状态 ----------
 
     def pending_posts(self) -> list[dict[str, Any]]:
-        """所有待推记录,按 uid、入库时间升序(先入先推,历史失败优先)。"""
+        """所有待推记录(至少一个目标未送达),按 uid、入库时间升序(先入先推,历史失败优先)。"""
         rows = self._conn.execute(
             "SELECT * FROM posts WHERE pushed = 0 ORDER BY uid, fetched_at"
         ).fetchall()
@@ -156,8 +167,23 @@ class Storage:
         for r in rows:
             d = dict(r)
             d["pic_urls"] = json.loads(d["pic_urls"])
+            d["pushed_targets"] = json.loads(d["pushed_targets"] or "[]")
             result.append(d)
         return result
+
+    def add_pushed_target(self, post_id: str, target_key: str) -> set[str]:
+        """追加一个已送达的目标 key,返回该帖当前已送达的完整集合。"""
+        row = self._conn.execute(
+            "SELECT pushed_targets FROM posts WHERE id = ?", (post_id,)
+        ).fetchone()
+        delivered = set(json.loads(row["pushed_targets"] or "[]"))
+        delivered.add(target_key)
+        self._conn.execute(
+            "UPDATE posts SET pushed_targets = ? WHERE id = ?",
+            (json.dumps(sorted(delivered), ensure_ascii=False), post_id),
+        )
+        self._conn.commit()
+        return delivered
 
     def mark_pushed(self, post_id: str) -> None:
         self._conn.execute(

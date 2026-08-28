@@ -85,7 +85,7 @@ cookie_storage_path = "~/.crawl4weibo/weibo_storage_state.json"
 keep = 100                       # 每账户保留最近 N 条
 keep_all = false                 # true = 全部保留
 
-[onebot]
+[[onebot]]                      # 可配置多个目标,每条微博广播到所有目标
 host = "127.0.0.1"
 port = 5700
 token = ""                       # OneBot 的 access_token,空 = 不鉴权

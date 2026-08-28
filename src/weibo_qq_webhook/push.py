@@ -9,7 +9,7 @@ from typing import Any, Callable
 
 import requests
 
-from .config import Config, ConfigError
+from .config import Config, ConfigError, OneBotConfig, target_key
 from .message_builder import build_messages, resize_image_url
 from .onebot import OneBotError, send_msg
 from .storage import Storage
@@ -75,24 +75,30 @@ def _image_fields(cfg: Config, row: dict[str, Any]) -> list[str]:
 def push_pending(
     cfg: Config,
     storage: Storage,
-    sender: Callable[[list[dict[str, Any]]], bool] | None = None,
+    sender: Callable[[OneBotConfig, list[dict[str, Any]]], bool] | None = None,
 ) -> dict[str, int]:
-    """重推所有 pushed=0 的记录,返回 {"ok": n, "failed": n}。
+    """重推所有 pushed=0 的记录(多目标广播),返回 {"ok": n, "failed": n}。
 
-    sender 为注入的发送函数(测试用),默认 onebot.send_msg。
-    单帖拆多块时,全部块成功才置 pushed=1;任一块失败整帖下轮重推。
-    dry_run 时只打印组装预览,不下载图片、不发送、不改状态。
+    - 每条待推帖对每个配置目标各发一次(消息块相同,只组装一次);
+      全部目标送达才置整帖 pushed=1
+    - 按目标粒度补发:某目标失败只记错误,下轮只补发未送达的目标,
+      已送达目标不重复发送
+    - sender 为注入的发送函数(测试用),签名 (target, segments),
+      默认 onebot.send_msg
+    - dry_run 时只打印组装预览,不下载图片、不发送、不改状态
     """
     pending = storage.pending_posts()
     if not pending:
         return {"ok": 0, "failed": 0}
-    if cfg.onebot.target_id == 0:
+    targets = cfg.onebot
+    if any(t.target_id == 0 for t in targets):
         raise ConfigError(
             "onebot.target_id 未配置(0),无法推送;若只想建库请用 --dry-run"
         )
     if sender is None:
-        sender = lambda segs: send_msg(cfg.onebot, segs)  # noqa: E731
+        sender = lambda target, segs: send_msg(target, segs)  # noqa: E731
 
+    target_keys = {target_key(t) for t in targets}
     name_by_uid = {a.uid: (a.name or a.uid) for a in cfg.accounts}
     stats = {"ok": 0, "failed": 0}
     for row in pending:
@@ -111,24 +117,42 @@ def push_pending(
             message_cfg=cfg.message,
         )
         if cfg.app.dry_run:
-            logger.info("[dry-run] 帖子 %s 将发送 %d 块消息", row["id"], len(blocks))
+            logger.info(
+                "[dry-run] 帖子 %s 将发送 %d 块消息 × %d 个目标",
+                row["id"],
+                len(blocks),
+                len(targets),
+            )
             if logger.isEnabledFor(logging.DEBUG):
                 logger.debug("[dry-run] 消息内容: %s", blocks)
             continue
-        try:
-            for segs in blocks:
-                sender(segs)
-        except OneBotError as exc:
-            storage.mark_failed(row["id"], str(exc))
-            stats["failed"] += 1
-            logger.error(
-                "帖子 %s 推送失败(第 %d 次): %s",
+        delivered = set(row["pushed_targets"])
+        for target in targets:
+            key = target_key(target)
+            if key in delivered:
+                continue
+            try:
+                for segs in blocks:
+                    sender(target, segs)
+            except OneBotError as exc:
+                storage.mark_failed(row["id"], f"{key}: {exc}")
+                stats["failed"] += 1
+                logger.error(
+                    "帖子 %s 推送到目标 %s 失败(第 %d 次): %s",
+                    row["id"],
+                    key,
+                    row["push_attempts"] + 1,
+                    exc,
+                )
+                continue
+            delivered = storage.add_pushed_target(row["id"], key)
+        if target_keys <= delivered:
+            storage.mark_pushed(row["id"])
+            stats["ok"] += 1
+            logger.info(
+                "帖子 %s 推送成功(%d 块 × %d 目标)",
                 row["id"],
-                row["push_attempts"] + 1,
-                exc,
+                len(blocks),
+                len(targets),
             )
-            continue
-        storage.mark_pushed(row["id"])
-        stats["ok"] += 1
-        logger.info("帖子 %s 推送成功(%d 块)", row["id"], len(blocks))
     return stats

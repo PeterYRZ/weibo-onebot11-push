@@ -47,5 +47,7 @@ def run(cfg: Config) -> int:
                 len(deleted),
             )
         stats = push_pending(cfg, storage)
-        logger.info("推送:成功 %d 条,失败 %d 条", stats["ok"], stats["failed"])
+        targets_n = len(cfg.onebot)
+        suffix = f"(目标 {targets_n} 个)" if targets_n > 1 else ""
+        logger.info("推送:成功 %d 条,失败 %d 条%s", stats["ok"], stats["failed"], suffix)
     return 0

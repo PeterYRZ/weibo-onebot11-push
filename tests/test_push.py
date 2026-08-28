@@ -56,7 +56,7 @@ def storage(tmp_path):
 def test_push_marks_pushed_on_success(cfg, storage):
     sent = []
     storage.insert_post(make_post("1"), uid="7745672941")
-    stats = push_pending(cfg, storage, sender=lambda segs: sent.append(segs))
+    stats = push_pending(cfg, storage, sender=lambda target, segs: sent.append(segs))
     assert stats == {"ok": 1, "failed": 0}
     assert len(sent) == 1
     assert storage.pending_posts() == []
@@ -72,17 +72,17 @@ def test_push_marks_pushed_on_success(cfg, storage):
 def test_failure_marks_failed_and_retries_next_round(cfg, storage):
     storage.insert_post(make_post("1"), uid="7745672941")
 
-    def fail_sender(segs):
+    def fail_sender(target, segs):
         raise OneBotError("模拟失败")
 
     stats = push_pending(cfg, storage, sender=fail_sender)
     assert stats == {"failed": 1, "ok": 0}
     [pending] = storage.pending_posts()
     assert pending["push_attempts"] == 1
-    assert pending["push_error"] == "模拟失败"
+    assert pending["push_error"] == "127.0.0.1:5700|private|10001: 模拟失败"
 
     # 下一轮恢复 → 自动补推并清空状态
-    stats = push_pending(cfg, storage, sender=lambda segs: None)
+    stats = push_pending(cfg, storage, sender=lambda target, segs: None)
     assert stats == {"ok": 1, "failed": 0}
     assert storage.pending_posts() == []
 
@@ -95,7 +95,7 @@ def test_multi_block_atomicity(cfg, storage):
     cfg = _with_max_images(cfg, 2)
     calls = []
 
-    def flaky_sender(segs):
+    def flaky_sender(target, segs):
         calls.append(segs)
         if len(calls) == 2:
             raise OneBotError("第二块失败")
@@ -107,7 +107,7 @@ def test_multi_block_atomicity(cfg, storage):
 
     # 重推:全部 2 块重新发送
     calls.clear()
-    push_pending(cfg, storage, sender=lambda segs: calls.append(segs))
+    push_pending(cfg, storage, sender=lambda target, segs: calls.append(segs))
     assert len(calls) == 2
     assert storage.pending_posts() == []
 
@@ -118,7 +118,7 @@ def test_dry_run_sends_nothing_and_keeps_pending(cfg, storage):
     storage.insert_post(make_post("1"), uid="7745672941")
     dry_cfg = dataclasses.replace(cfg, app=dataclasses.replace(cfg.app, dry_run=True))
     sent = []
-    stats = push_pending(dry_cfg, storage, sender=lambda segs: sent.append(segs))
+    stats = push_pending(dry_cfg, storage, sender=lambda target, segs: sent.append(segs))
     assert sent == []
     assert stats == {"ok": 0, "failed": 0}
     assert len(storage.pending_posts()) == 1  # 状态不变,下轮真跑时推送
@@ -148,3 +148,67 @@ def _with_max_images(cfg: Config, n: int) -> Config:
     return dataclasses.replace(
         cfg, image=dataclasses.replace(cfg.image, max_images_per_msg=n)
     )
+
+
+# ---------- 多目标广播 ----------
+
+MULTI_TARGET_TPL = """
+[[accounts]]
+uid = "7745672941"
+name = "明日方舟终末地"
+
+[[onebot]]
+host = "127.0.0.1"
+port = 5700
+message_type = "private"
+target_id = 10001
+
+[[onebot]]
+host = "127.0.0.1"
+port = 5701
+message_type = "group"
+target_id = 20002
+
+[image]
+mode = "url"
+size = "mw690"
+"""
+
+
+@pytest.fixture
+def multi_cfg(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config.toml").write_text(MULTI_TARGET_TPL, encoding="utf-8")
+    return Config.load(tmp_path / "config.toml")
+
+
+def test_multi_target_broadcast(multi_cfg, storage):
+    storage.insert_post(make_post("1"), uid="7745672941")
+    sent = []
+    stats = push_pending(
+        multi_cfg,
+        storage,
+        sender=lambda t, segs: sent.append((t.message_type, t.target_id)),
+    )
+    assert stats == {"ok": 1, "failed": 0}
+    assert sorted(sent) == [("group", 20002), ("private", 10001)]  # 每个目标各一次
+    assert storage.pending_posts() == []  # 全部目标送达 → 整帖 pushed=1
+
+
+def test_partial_failure_retries_only_failed_target(multi_cfg, storage):
+    """目标 A 失败、B 成功 → 下轮只补发 A,B 不重复。"""
+    storage.insert_post(make_post("1"), uid="7745672941")
+
+    def flaky(target, segs):
+        if target.target_id == 10001:
+            raise OneBotError("目标A失败")
+
+    push_pending(multi_cfg, storage, sender=flaky)
+    [pending] = storage.pending_posts()
+    assert pending["push_attempts"] == 1
+    assert pending["pushed_targets"] == ["127.0.0.1:5701|group|20002"]  # B 已送达
+
+    sent = []
+    push_pending(multi_cfg, storage, sender=lambda t, segs: sent.append(t.target_id))
+    assert sent == [10001]  # 只补发 A
+    assert storage.pending_posts() == []

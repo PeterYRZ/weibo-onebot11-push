@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,6 +41,7 @@ class AppConfig:
 class AccountConfig:
     uid: str
     name: str | None = None
+    exclude_patterns: tuple[str, ...] = ()  # 匹配(清洗后正文)的推文入库但不推送
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,11 @@ class OneBotConfig:
     timeout: int
 
 
+def target_key(cfg: OneBotConfig) -> str:
+    """推送目标键,用于按目标粒度的送达状态追踪。"""
+    return f"{cfg.host}:{cfg.port}|{cfg.message_type}|{cfg.target_id}"
+
+
 @dataclass(frozen=True)
 class ImageConfig:
     mode: str
@@ -88,7 +95,7 @@ class Config:
     accounts: tuple[AccountConfig, ...]
     weibo: WeiboConfig
     storage: StorageConfig
-    onebot: OneBotConfig
+    onebot: tuple[OneBotConfig, ...]
     image: ImageConfig
     message: MessageConfig
 
@@ -118,10 +125,21 @@ class Config:
         accounts_raw = raw.get("accounts", [])
         if not accounts_raw:
             raise ConfigError("accounts 至少需要一个账户(见 config.example.toml)")
-        accounts = tuple(
-            AccountConfig(uid=str(a["uid"]), name=a.get("name"))
-            for a in accounts_raw
-        )
+        accounts_list = []
+        for a in accounts_raw:
+            patterns = tuple(str(p) for p in a.get("exclude_patterns", []))
+            for p in patterns:
+                try:
+                    re.compile(p)
+                except re.error as exc:
+                    raise ConfigError(
+                        f"accounts({a.get('uid')}).exclude_patterns 非法正则 "
+                        f"{p!r}: {exc}"
+                    ) from exc
+            accounts_list.append(
+                AccountConfig(uid=str(a["uid"]), name=a.get("name"), exclude_patterns=patterns)
+            )
+        accounts = tuple(accounts_list)
         for a in accounts:
             if not a.uid:
                 raise ConfigError("accounts.uid 不能为空")
@@ -147,21 +165,11 @@ class Config:
         )
 
         onebot_raw = raw.get("onebot", {})
-        message_type = str(onebot_raw.get("message_type", "private"))
-        if message_type not in VALID_MESSAGE_TYPES:
-            raise ConfigError(f"onebot.message_type 非法: {message_type!r}")
-        # target_id=0 表示未配置:加载时不报错(允许只建库不推送的用法),
-        # 推送阶段(push.py)再校验并给出明确错误
-        target_id = _require_int(onebot_raw, "target_id", 0, min_value=0)
-        onebot = OneBotConfig(
-            host=str(onebot_raw.get("host", "127.0.0.1")),
-            port=_require_int(onebot_raw, "port", 5700, min_value=1, max_value=65535),
-            token=str(onebot_raw.get("token", "")),
-            message_type=message_type,
-            target_id=target_id,
-            rate_limited=bool(onebot_raw.get("rate_limited", True)),
-            timeout=_require_int(onebot_raw, "timeout", 15, min_value=1),
-        )
+        # [[onebot]] 数组 → list;旧的 [onebot] 单表 → dict,包装成单元素列表兼容
+        onebot_tables = [onebot_raw] if isinstance(onebot_raw, dict) else onebot_raw
+        if not onebot_tables:
+            raise ConfigError("onebot 至少需要一个目标(见 config.example.toml)")
+        onebot = tuple(_parse_onebot(t) for t in onebot_tables)
 
         image_raw = raw.get("image", {})
         mode = str(image_raw.get("mode", "file"))
@@ -197,6 +205,24 @@ class Config:
             image=image,
             message=message,
         )
+
+
+def _parse_onebot(table: dict) -> OneBotConfig:
+    message_type = str(table.get("message_type", "private"))
+    if message_type not in VALID_MESSAGE_TYPES:
+        raise ConfigError(f"onebot.message_type 非法: {message_type!r}")
+    # target_id=0 表示未配置:加载时不报错(允许只建库不推送的用法),
+    # 推送阶段(push.py)再校验并给出明确错误
+    target_id = _require_int(table, "target_id", 0, min_value=0)
+    return OneBotConfig(
+        host=str(table.get("host", "127.0.0.1")),
+        port=_require_int(table, "port", 5700, min_value=1, max_value=65535),
+        token=str(table.get("token", "")),
+        message_type=message_type,
+        target_id=target_id,
+        rate_limited=bool(table.get("rate_limited", True)),
+        timeout=_require_int(table, "timeout", 15, min_value=1),
+    )
 
 
 def _require_int(

@@ -32,11 +32,12 @@ uid = "7745672941"
     assert cfg.app.dry_run is False
     assert cfg.storage.keep == 100
     assert cfg.storage.keep_all is False
-    assert cfg.onebot.host == "127.0.0.1"
-    assert cfg.onebot.port == 5700
-    assert cfg.onebot.target_id == 0  # 未配置时加载不报错,推送阶段再校验
-    assert cfg.onebot.message_type == "private"
-    assert cfg.onebot.rate_limited is True
+    assert len(cfg.onebot) == 1
+    assert cfg.onebot[0].host == "127.0.0.1"
+    assert cfg.onebot[0].port == 5700
+    assert cfg.onebot[0].target_id == 0  # 未配置时加载不报错,推送阶段再校验
+    assert cfg.onebot[0].message_type == "private"
+    assert cfg.onebot[0].rate_limited is True
     assert cfg.image.mode == "file"
     assert cfg.image.size == "mw690"
     assert cfg.image.max_images_per_msg == 9
@@ -48,8 +49,8 @@ def test_load_full_example(tmp_path):
     cfg = Config.load(REPO_ROOT / "config.example.toml")
     assert [a.uid for a in cfg.accounts] == ["7745672941"]
     assert cfg.accounts[0].name == "明日方舟终末地"
-    assert cfg.onebot.target_id == 123456789
-    assert cfg.onebot.message_type == "private"
+    assert cfg.onebot[0].target_id == 123456789
+    assert cfg.onebot[0].message_type == "private"
     assert cfg.image.cache_dir == REPO_ROOT / "data" / "images"
 
 
@@ -104,6 +105,55 @@ def test_weibo_custom_relative_path(tmp_path):
     )
     cfg = Config.load(p)
     assert cfg.weibo.cookie_storage_path == tmp_path / "ref" / "state.json"
+
+
+def test_multiple_onebot_targets(tmp_path):
+    p = write_config(
+        tmp_path,
+        """
+[[accounts]]
+uid = "1"
+
+[[onebot]]
+message_type = "private"
+target_id = 10001
+
+[[onebot]]
+host = "192.168.1.10"
+port = 6700
+message_type = "group"
+target_id = 20002
+""",
+    )
+    from weibo_qq_webhook.config import target_key
+
+    cfg = Config.load(p)
+    assert len(cfg.onebot) == 2
+    assert cfg.onebot[0].message_type == "private"
+    assert cfg.onebot[1].port == 6700
+    assert target_key(cfg.onebot[0]) == "127.0.0.1:5700|private|10001"
+    assert target_key(cfg.onebot[1]) == "192.168.1.10:6700|group|20002"
+    # 目标键互不相同
+    assert len({target_key(t) for t in cfg.onebot}) == 2
+
+
+def test_legacy_single_onebot_table_wrapped(tmp_path):
+    """旧格式 [onebot] 单表兼容:自动包装为单元素数组。"""
+    p = write_config(
+        tmp_path,
+        """
+[[accounts]]
+uid = "1"
+
+[onebot]
+message_type = "group"
+target_id = 888
+""",
+    )
+    cfg = Config.load(p)
+    assert len(cfg.onebot) == 1
+    assert cfg.onebot[0].message_type == "group"
+    assert cfg.onebot[0].target_id == 888
 
 
 def test_missing_file_raises(tmp_path):

@@ -183,3 +183,36 @@ def test_insert_with_pushed_flag(storage):
     """首次建库基线:pushed=1 直接入库,不进入待推队列。"""
     storage.insert_post(make_post("1"), uid="A", pushed=1)
     assert storage.pending_posts() == []
+
+
+# ---------- pushed_targets(多目标按目标粒度补发) ----------
+
+
+def test_add_pushed_target(storage):
+    storage.insert_post(make_post("1"), uid="A")
+    assert storage.add_pushed_target("1", "k1") == {"k1"}
+    assert storage.add_pushed_target("1", "k2") == {"k1", "k2"}
+    assert storage.add_pushed_target("1", "k1") == {"k1", "k2"}  # 幂等
+    [pending] = storage.pending_posts()
+    assert pending["pushed_targets"] == ["k1", "k2"]  # 落库为排序后的 JSON 数组
+
+
+def test_old_db_migrated(tmp_path):
+    """旧库(无 pushed_targets 列)打开时自动 ALTER TABLE 补列。"""
+    import sqlite3
+
+    db = tmp_path / "old.db"
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE posts (id TEXT PRIMARY KEY, uid TEXT NOT NULL, bid TEXT NOT NULL,"
+        " text TEXT NOT NULL, created_at TEXT, pic_urls TEXT NOT NULL DEFAULT '[]',"
+        " fetched_at TEXT NOT NULL, pushed INTEGER NOT NULL DEFAULT 0,"
+        " push_attempts INTEGER NOT NULL DEFAULT 0, push_error TEXT)"
+    )
+    conn.commit()
+    conn.close()
+    with Storage(db) as s:
+        s.insert_post(make_post("1"), uid="A")
+        [row] = s.pending_posts()
+        assert row["pushed_targets"] == []
+        assert s.add_pushed_target("1", "k") == {"k"}

@@ -100,7 +100,7 @@ cookie_storage_path = "~/.crawl4weibo/weibo_storage_state.json"  # Playwright st
 keep = 100                       # 每账户保留最近 N 条
 keep_all = false                 # true = 全部保留,忽略 keep
 
-[onebot]
+[[onebot]]                      # 可配置多个目标,每条微博广播到所有目标
 host = "127.0.0.1"
 port = 5700
 token = ""                       # access_token,空 = 不发 Authorization 头
@@ -135,7 +135,8 @@ CREATE TABLE IF NOT EXISTS posts (
     created_at    TEXT,                  -- 微博发布时间 ISO8601
     pic_urls      TEXT NOT NULL DEFAULT '[]',  -- JSON 数组(large 原图 URL)
     fetched_at    TEXT NOT NULL,         -- 本工具入库时间 ISO8601
-    pushed        INTEGER NOT NULL DEFAULT 0,  -- 0 = 待推,1 = 已推
+    pushed        INTEGER NOT NULL DEFAULT 0,  -- 0 = 待推(至少一个目标未送达),1 = 全部目标送达
+    pushed_targets TEXT NOT NULL DEFAULT '[]', -- JSON 数组:已送达的目标 key
     push_attempts INTEGER NOT NULL DEFAULT 0,
     push_error    TEXT
 );
@@ -190,15 +191,20 @@ DELETE FROM posts WHERE uid = ? AND pushed = 1 AND id NOT IN (
 ### 4.4 推送失败重试(调度器模式的核心容错)
 
 ```
-每轮 push_pending():
+每轮 push_pending()(多目标广播):
     for post in (SELECT * FROM posts WHERE pushed = 0 ORDER BY uid, fetched_at):
-        ok = 下载图片 + build_messages + send_msg
-        成功 → UPDATE pushed = 1, push_attempts = 0, push_error = NULL
-        失败 → UPDATE push_attempts += 1, push_error = <原因>
+        blocks = 下载图片 + build_messages        # 消息对所有目标相同,只组装一次
+        for target in 配置的每个目标:
+            if target.key ∈ post.pushed_targets: continue   # 已送达,跳过
+            ok = send_msg(target, blocks)
+            成功 → add_pushed_target(post, target.key)
+            失败 → push_attempts += 1, push_error = <target.key: 原因>,继续下一目标
+        全部目标送达 → UPDATE pushed = 1, push_attempts = 0, push_error = NULL
         push_attempts ≥ 10 → WARNING 日志(不放弃,提示人工介入)
 ```
 
-OneBot 未启动、401/403 鉴权失败、网络超时均只记状态不崩溃;launchd / schtasks 下一轮触发时自动续推。本轮新帖入库即进入 `pushed=0` 队列,与历史失败记录同轮处理。
+- 目标键 = `{host}:{port}|{message_type}|{target_id}`,送达状态按目标粒度记录在 `pushed_targets` JSON 列,**部分目标失败时下轮只补发未送达目标,已送达目标不重复**
+- OneBot 未启动、401/403 鉴权失败、网络超时均只记状态不崩溃;launchd / schtasks 下一轮触发时自动续推。本轮新帖入库即进入 `pushed=0` 队列,与历史失败记录同轮处理
 
 ## 5. 消息组装(严格按用户格式)
 
@@ -329,3 +335,4 @@ schtasks /delete /tn weibo-qq-webhook   # 删除
 | 7 | 默认 file 图片模式 | 同机部署最稳、零体积膨胀 | base64(体积 +33%)/ url(依赖 OneBot 端网络) |
 | 8 | 保留策略不裁 pushed=0 | 重试与裁剪互不干扰 | 一刀切裁剪(会丢待推消息) |
 | 9 | seen_ids 只增不裁,与 posts 分表 | 去重与保留裁剪解耦:被裁的旧帖不会"重现"为重推;体积极小(每账户约每年万行量级) | known 仅从 posts 取(裁剪后旧帖重推);时间水位线(同秒帖漏判) |
+| 10 | 多目标按目标粒度送达追踪(pushed_targets JSON 列) | 部分目标失败时,下轮只补发未送达目标,已送达目标不重复 | 整帖级重推(部分失败造成重复消息);独立 deliveries 表(改动面更大) |

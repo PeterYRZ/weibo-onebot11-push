@@ -12,7 +12,7 @@
 | 1 | 拷贝代码 | 把项目目录整体拷到 Windows(建议排除 `.venv/`、`data/`、`logs/`、`.git/`;或直接 git clone + 拷贝 config.toml) |
 | 2 | 环境前提 | 安装 Python 3.10+(3.14 亦可,已实测);可选安装 uv;OneBot11 实现(go-cqhttp / NapCat 等)已运行 |
 | 3 | 登录态 | 把 `weibo_storage_state.json` 拷到 Windows 默认位置 `%USERPROFILE%\.crawl4weibo\weibo_storage_state.json`,**或在 config.toml 的 `[weibo].cookie_storage_path` 指向实际路径**(注意反斜杠转义或用正斜杠)。登录态无法跨设备转移时,可在 Windows 上重新登录获取:跑 `uv run python -m weibo_qq_webhook --probe <uid> --login-cookies` 会弹出浏览器登录(先把 `cookie_storage_path` 指向一个不存在的路径并临时加 `--verbose` 观察;更简单的方式是参考 crawl4weibo README 的 `WeiboClient(login_cookies=True, cookie_storage_path=...)` 用法写个小脚本) |
-| 4 | 编辑 config.toml | `onebot.target_id` = 真实 QQ 号(私聊)或群号(群聊);`onebot.message_type` 对应 private/group;OneBot 配了 access_token 就填 `onebot.token`;`image.mode` 默认 file(同机) |
+| 4 | 编辑 config.toml | `[[onebot]]` 数组:每项一个推送目标,可配多个(每条微博广播到所有目标);`target_id` = 真实 QQ 号(私聊)或群号(群聊),`message_type` 对应 private/group;OneBot 配了 access_token 就填 `token`;`image.mode` 默认 file(同机) |
 
 ## 2. 部署步骤
 
