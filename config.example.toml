@@ -1,0 +1,39 @@
+# 复制为 config.toml 后按需修改(config.toml 不入库)。
+# 相对路径以本文件所在目录为锚解析。
+
+[app]
+db_path = "data/weibo.db"        # 相对 config.toml 所在目录,或绝对路径
+log_level = "INFO"               # DEBUG / INFO / WARNING / ERROR
+dry_run = false                  # true = 只抓取入库,不推送(调试)
+poll_pages = 2                   # 每账户每轮最多翻页数(常规轮询)
+first_run_pages = 1              # 首次(库中无该 uid 记录)拉取页数
+first_run_push = false           # 首次是否推送存量(false = 只建库)
+
+[[accounts]]
+uid = "7745672941"
+name = "明日方舟终末地"           # 展示名;缺省时用接口返回的 screen_name
+
+[storage]
+keep = 100                       # 每账户保留最近 N 条
+keep_all = false                 # true = 全部保留,忽略 keep
+
+[onebot]
+host = "127.0.0.1"
+port = 5700
+token = ""                       # access_token,空 = 不发 Authorization 头
+message_type = "private"         # private | group
+target_id = 123456789            # 私聊 = QQ 号,群聊 = 群号(推送前必须设置,0 = 未配置)
+rate_limited = true              # true = 用 send_msg_rate_limited(500ms 排队防风控)
+timeout = 15                     # HTTP 超时(秒)
+
+[image]
+mode = "file"                    # file | base64 | url
+cache_dir = "data/images"        # file/base64 模式的下载缓存目录
+size = "mw690"                   # 下载/直传尺寸:mw690 | mw2000 | large
+max_images_per_msg = 9           # 单条消息最多图片数,超出拆多条
+max_image_mb = 10                # base64 单图上限(MB),超限自动降级 file
+file_uri = false                 # true = file 模式发 file:// URI(裸绝对路径一般即可)
+
+[message]
+include_url = true               # 消息末尾附微博链接
+text_max_len = 0                 # 正文最大字符数,0 = 不截断

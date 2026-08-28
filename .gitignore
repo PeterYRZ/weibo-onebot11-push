@@ -12,6 +12,11 @@ wheels/
 # Project Referecnences
 reference
 
+# Runtime data
+config.toml
+data/
+logs/
+
 # Mac OSX files
 .DS_Store
 

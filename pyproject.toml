@@ -11,6 +11,11 @@ dependencies = [
 [project.scripts]
 weibo-qq-webhook = "weibo_qq_webhook.cli:main"
 
+[dependency-groups]
+dev = [
+    "pytest",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
