@@ -99,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
             cookie_storage_path=args.cookie_storage,
         )
 
+    import dataclasses
+
     from .config import Config, ConfigError
     from .runner import run
 
@@ -107,6 +109,10 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"配置错误: {exc}", file=sys.stderr)
         return 1
+    if args.dry_run:
+        cfg = dataclasses.replace(
+            cfg, app=dataclasses.replace(cfg.app, dry_run=True)
+        )
 
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else getattr(logging, cfg.app.log_level),

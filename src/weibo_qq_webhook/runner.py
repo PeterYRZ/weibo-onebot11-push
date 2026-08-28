@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 
 from .config import Config
+from .push import push_pending
 from .storage import Storage
 from .weibo_client import clean_text, create_client, fetch_new_posts
 
@@ -15,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 def run(cfg: Config) -> int:
-    """执行一轮完整流程,返回进程退出码。"""
+    """执行一轮完整流程:逐账户增量拉取入库 → 保留裁剪 → 重推 pending。"""
     client = create_client(cfg)
     with Storage(cfg.app.db_path) as storage:
         for account in cfg.accounts:
@@ -26,7 +27,7 @@ def run(cfg: Config) -> int:
             max_pages = cfg.app.first_run_pages if first_run else cfg.app.poll_pages
 
             new_posts = fetch_new_posts(client, uid, known, max_pages=max_pages)
-            # 首次运行且不推存量:基线直接置 pushed=1,永入待推队列
+            # 首次运行且不推存量:基线直接置 pushed=1,不进待推队列
             pushed = 1 if (first_run and not cfg.app.first_run_push) else 0
             inserted = 0
             for post in new_posts:
@@ -45,4 +46,6 @@ def run(cfg: Config) -> int:
                 inserted,
                 len(deleted),
             )
+        stats = push_pending(cfg, storage)
+        logger.info("推送:成功 %d 条,失败 %d 条", stats["ok"], stats["failed"])
     return 0

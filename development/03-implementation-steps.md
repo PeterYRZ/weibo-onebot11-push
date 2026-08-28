@@ -75,16 +75,18 @@
 
 任务:
 1. `message_builder.py`:02 §5 组装规则(标题/空行/正文/图片顺序/URL 开关)+ 拆分逻辑 + 尺寸替换;`tests/test_message_builder.py`
-2. `onebot.py`:02 §6 契约(requests、Bearer 鉴权、超时、retcode 判定)
-3. `tests/mock_onebot_server.py`:Python `http.server` 假 OneBot,监听 127.0.0.1:5700,打印收到的完整 body,返回 `{"status":"ok","retcode":0,"data":{"message_id":1}}`;支持 `--fail` 模式返回失败
-4. `push.py`:pending 遍历 → 图片三模式下载(file/base64/url)→ 多块发送 → 成功/失败标记;`dry_run` 分支只打印组装结果
-5. `cli.py` 收口:`--config / --dry-run / --verbose`
+2. `onebot.py`:02 §6 契约(requests、Bearer 鉴权、超时、retcode 判定,`send_msg_rate_limited` 开关)
+3. `tests/mock_onebot_server.py`:Python `http.server` 假 OneBot,监听 127.0.0.1:5700,打印收到的完整 body,返回 `{"status":"ok","retcode":0,"data":{"message_id":1}}`;支持 `--fail` 模式返回失败、`--token` 校验鉴权
+4. `push.py`:pending 遍历 → 图片三模式下载(file/base64/url)→ 多块发送 → 成功/失败标记;`dry_run` 分支只打印组装结果、不发请求、不改状态;target_id=0 且有 pending 时报明确错误
+5. `cli.py` 收口:`--config / --dry-run / --verbose`(`--dry-run` 覆盖配置文件);`runner.py` 接入 push_pending
 
-验收(macOS):
-- 起 mock server,`--dry-run` 只存不推
-- 正常跑一轮,mock 收到与用户格式逐字段一致的消息段数组(标题、空行、正文、图片序、URL)
-- `--fail` 模式下 `push_error` 有值、`push_attempts` 递增;恢复 ok 后下轮自动补推
-- 图片 file / base64 / url 三模式各验一次
+验收(macOS,**已于 2026-08-28 完成**):
+- `uv run pytest`:64 passed
+- mock 联调(终末地 10 条待推):10 条全部推送成功,消息体与用户格式逐字段一致(标题/空行/正文/图片序/URL);9 图帖按 `max_images_per_msg` 拆 2 块(第 1 块 9 图 + 第 2 块余图+URL);`/send_msg_rate_limited` 端点正确
+- 失败重试闭环:`--fail` 模式 → `push_error` 有值、`push_attempts=1`;恢复 ok 后下一轮自动补推,状态清零
+- 图片三模式:url(mw690 URL 直传)/ file(下载 845KB 到 data/images,发绝对路径)/ base64(JPEG 魔数正确)各验一次
+- `--dry-run`:mock 0 次请求,DB 状态不变,预览日志输出
+- 联调中发现并修复:正文尾部链接残留文字(「查看图片」「X的微博视频」)在 clean_text 中剥离
 
 ## 阶段 4:配置与调度(0.5 天)
 

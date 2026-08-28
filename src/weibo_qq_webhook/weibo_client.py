@@ -57,6 +57,8 @@ _BR_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _IMG_ALT_RE = re.compile(r'<img[^>]*alt="([^"]*)"[^>]*>', re.IGNORECASE)
 _TAG_RE = re.compile(r"<[^>]+>")
 _HWS_RE = re.compile(r"[ \t\r\f\v]+")
+# 微博正文尾部的链接残留文字:「查看图片」「查看视频」「{账户名}的微博视频」
+_TAIL_LINK_RE = re.compile(r"\s*(?:查看(?:图片|视频)|\S{1,30}的微博视频)\s*$")
 
 
 def clean_text(text: str) -> str:
@@ -65,6 +67,7 @@ def clean_text(text: str) -> str:
     - emoji <img alt="[嘻嘻]"> 保留 alt 文本,其余标签去除
     - html.unescape
     - 水平空白压缩为单空格,行首尾空白清理
+    - 去掉尾部链接残留文字(「查看图片」「X的微博视频」等)
     """
     if not text:
         return ""
@@ -73,7 +76,8 @@ def clean_text(text: str) -> str:
     t = _TAG_RE.sub("", t)
     t = html.unescape(t)
     t = _HWS_RE.sub(" ", t)
-    return "\n".join(line.strip() for line in t.split("\n")).strip()
+    t = "\n".join(line.strip() for line in t.split("\n")).strip()
+    return _TAIL_LINK_RE.sub("", t)
 
 
 def create_client(cfg: Config) -> WeiboClient:

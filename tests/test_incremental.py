@@ -126,3 +126,9 @@ def test_clean_text_empty():
 def test_clean_text_preserves_blank_line_between_brs():
     raw = "上<br><br>下"
     assert clean_text(raw) == "上\n\n下"
+
+
+def test_clean_text_strips_tail_link_labels():
+    assert clean_text("正文 查看图片") == "正文"
+    assert clean_text("正文 查看视频") == "正文"
+    assert clean_text("正文 明日方舟终末地的微博视频") == "正文"
