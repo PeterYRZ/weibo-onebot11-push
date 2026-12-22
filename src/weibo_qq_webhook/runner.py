@@ -65,7 +65,7 @@ def run(cfg: Config, client: WeiboAPI | None = None) -> int:
                 len(deleted),
             )
         stats = push_pending(cfg, storage)
-        targets_n = len(cfg.onebot)
+        targets_n = len(cfg.onebot) + len(cfg.qq_relay)
         suffix = f"(目标 {targets_n} 个)" if targets_n > 1 else ""
         logger.info("推送:成功 %d 条,失败 %d 条%s", stats["ok"], stats["failed"], suffix)
     return 0

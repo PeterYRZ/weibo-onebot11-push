@@ -62,3 +62,22 @@ def build_messages(
         )
     blocks.append(segs)
     return blocks
+
+
+def build_relay_text(
+    text: str,
+    post_id: str,
+    user_id: str,
+    account_name: str,
+    message_cfg: MessageConfig,
+) -> str:
+    """构造 qq-webhook-relay 文本正文:标题 + 空行 + 正文 + 可选末尾 URL。"""
+    title = f"来自 {account_name} 的最新微博"
+    if message_cfg.text_max_len and len(text) > message_cfg.text_max_len:
+        text = text[: message_cfg.text_max_len] + "…"
+    parts = [title]
+    if text:
+        parts.append(text)
+    if message_cfg.include_url:
+        parts.append(f"https://weibo.com/{user_id}/{post_id}")
+    return "\n\n".join(parts)

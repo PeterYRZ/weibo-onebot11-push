@@ -15,6 +15,7 @@ VALID_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 VALID_IMAGE_MODES = ("file", "base64", "url")
 VALID_IMAGE_SIZES = ("mw690", "mw2000", "large")
 VALID_MESSAGE_TYPES = ("private", "group")
+VALID_QQ_RELAY_TARGET_TYPES = ("user", "group")
 
 
 class ConfigError(ValueError):
@@ -67,8 +68,21 @@ class OneBotConfig:
     timeout: int
 
 
-def target_key(cfg: OneBotConfig) -> str:
+@dataclass(frozen=True)
+class QQRelayConfig:
+    url: str
+    token: str
+    target_type: str
+    openid: str
+    timeout: int = 60
+    verify_tls: bool = True
+    image_base_url: str = ""
+
+
+def target_key(cfg: OneBotConfig | QQRelayConfig) -> str:
     """推送目标键,用于按目标粒度的送达状态追踪。"""
+    if isinstance(cfg, QQRelayConfig):
+        return f"qq_relay|{cfg.url.rstrip('/')}|{cfg.target_type}|{cfg.openid}"
     return f"{cfg.host}:{cfg.port}|{cfg.message_type}|{cfg.target_id}"
 
 
@@ -98,6 +112,7 @@ class Config:
     onebot: tuple[OneBotConfig, ...]
     image: ImageConfig
     message: MessageConfig
+    qq_relay: tuple[QQRelayConfig, ...] = ()
 
     @classmethod
     def load(cls, path: str | Path) -> "Config":
@@ -164,12 +179,29 @@ class Config:
             keep_all=bool(storage_raw.get("keep_all", False)),
         )
 
-        onebot_raw = raw.get("onebot", {})
-        # [[onebot]] 数组 → list;旧的 [onebot] 单表 → dict,包装成单元素列表兼容
-        onebot_tables = [onebot_raw] if isinstance(onebot_raw, dict) else onebot_raw
-        if not onebot_tables:
-            raise ConfigError("onebot 至少需要一个目标(见 config.example.toml)")
-        onebot = tuple(_parse_onebot(t) for t in onebot_tables)
+        has_onebot = "onebot" in raw
+        has_qq_relay = "qq_relay" in raw
+        if has_onebot:
+            onebot_raw = raw["onebot"]
+            # [[onebot]] 数组 → list;旧的 [onebot] 单表 → dict,包装成单元素列表兼容
+            onebot_tables = [onebot_raw] if isinstance(onebot_raw, dict) else onebot_raw
+            onebot = tuple(_parse_onebot(t) for t in onebot_tables)
+        elif has_qq_relay:
+            onebot = ()
+        else:
+            onebot = (_parse_onebot({}),)
+
+        if has_qq_relay:
+            qq_relay_raw = raw["qq_relay"]
+            qq_relay_tables = (
+                [qq_relay_raw] if isinstance(qq_relay_raw, dict) else qq_relay_raw
+            )
+            qq_relay = tuple(_parse_qq_relay(t) for t in qq_relay_tables)
+        else:
+            qq_relay = ()
+
+        if not onebot and not qq_relay:
+            raise ConfigError("至少需要一个推送目标(onebot 或 qq_relay)")
 
         image_raw = raw.get("image", {})
         mode = str(image_raw.get("mode", "file"))
@@ -204,6 +236,7 @@ class Config:
             onebot=onebot,
             image=image,
             message=message,
+            qq_relay=qq_relay,
         )
 
 
@@ -222,6 +255,32 @@ def _parse_onebot(table: dict) -> OneBotConfig:
         target_id=target_id,
         rate_limited=bool(table.get("rate_limited", True)),
         timeout=_require_int(table, "timeout", 15, min_value=1),
+    )
+
+
+def _parse_qq_relay(table: dict) -> QQRelayConfig:
+    target_type = str(table.get("target_type", "user"))
+    if target_type not in VALID_QQ_RELAY_TARGET_TYPES:
+        raise ConfigError(f"qq_relay.target_type 非法: {target_type!r}")
+    url = str(table.get("url", "")).strip().rstrip("/")
+    if url and not url.startswith(("http://", "https://")):
+        raise ConfigError(f"qq_relay.url 必须以 http:// 或 https:// 开头: {url!r}")
+    image_base_url = str(table.get("image_base_url", "")).strip().rstrip("/")
+    if image_base_url and not image_base_url.startswith(("http://", "https://")):
+        raise ConfigError(
+            f"qq_relay.image_base_url 必须以 http:// 或 https:// 开头: {image_base_url!r}"
+        )
+    verify_tls = table.get("verify_tls", True)
+    if not isinstance(verify_tls, bool):
+        raise ConfigError(f"qq_relay.verify_tls 必须是布尔值,实际为 {verify_tls!r}")
+    return QQRelayConfig(
+        url=url,
+        token=str(table.get("token", "")),
+        target_type=target_type,
+        openid=str(table.get("openid", "")).strip(),
+        timeout=_require_int(table, "timeout", 60, min_value=1),
+        verify_tls=verify_tls,
+        image_base_url=image_base_url,
     )
 
 

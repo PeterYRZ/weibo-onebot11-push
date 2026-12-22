@@ -22,7 +22,7 @@ cookie_storage_path = "~/.crawl4weibo/weibo_storage_state.json"  # Playwright st
 keep = 100                       # 每账户保留最近 N 条
 keep_all = false                 # true = 全部保留,忽略 keep
 
-[[onebot]]                      # 可配置多个目标,每条微博广播到所有目标
+[[onebot]]                      # 可配置多个目标;也可与 [[qq_relay]] 共存或只保留其一
 host = "127.0.0.1"
 port = 5700
 token = ""                       # access_token,空 = 不发 Authorization 头
@@ -30,6 +30,16 @@ message_type = "private"         # private | group
 target_id = 123456789            # 私聊 = QQ 号,群聊 = 群号(推送前必须设置,0 = 未配置)
 rate_limited = true              # true = 用 send_msg_rate_limited(500ms 排队防风控)
 timeout = 15                     # HTTP 超时(秒)
+
+# QQ 官方机器人中转服务(qq-webhook-relay)示例;启用时取消注释,切换渠道可同时注释掉 [[onebot]]
+# [[qq_relay]]
+# url = "http://127.0.0.1:8080"       # 中转服务基地址(自动拼接 /notify;同机部署直连回环地址)
+# token = ""                          # 对应服务端 Bearer secret
+# target_type = "user"                # user(单聊) | group(群聊)
+# openid = ""                         # 用中转仓库 scripts/get_openid.py 获取(留空在推送时报错)
+# image_base_url = "https://example.com/weibo-images"  # 公网可访问的 image.cache_dir 托管地址(拼接 /<文件名> 传 media[].url)
+# timeout = 60                        # HTTP 超时(秒);服务端默认上传超时 30s,建议 >= 60
+# verify_tls = true                   # 经由 OpenFrp 等自签/反代 HTTPS 转发时可按需设为 false
 
 [image]
 mode = "file"                    # file | base64 | url

@@ -1,10 +1,10 @@
 # weibo-qq-webhook
 
-定期拉取指定微博账户的新微博,通过 OneBot11 协议推送到 QQ 的轻量工具。
+定期拉取指定微博账户的新微博,通过 OneBot11 或 QQ 官方机器人中转服务(`qq-webhook-relay`)推送到 QQ 的轻量工具。
 
 - **数据源**:[crawl4weibo](https://pypi.org/project/crawl4weibo/)(0.5.2,无 Cookie 可跑,可选登录态)
 - **存储**:SQLite 单文件,每账户默认保留最近 100 条(可配 `keep_all` 全部保留),增量去重与保留裁剪解耦
-- **推送**:OneBot11 HTTP API(`send_msg_rate_limited`),私聊/群聊可配置,图片支持 file / base64 / url 三种模式
+- **推送**:支持 OneBot11 HTTP API(`send_msg_rate_limited`)与 `qq-webhook-relay`(`POST /notify`),两者可单独启用或共存,按目标粒度独立补发
 - **调度**:单次运行式 CLI,开发机 macOS 用 launchd,部署机 Windows 用任务计划程序
 
 推送的消息格式:
@@ -88,7 +88,7 @@ cookie_storage_path = "~/.crawl4weibo/weibo_storage_state.json"
 keep = 100                       # 每账户保留最近 N 条
 keep_all = false                 # true = 全部保留
 
-[[onebot]]                      # 可配置多个目标,每条微博广播到所有目标
+[[onebot]]                      # 可配置多个目标;可与 [[qq_relay]] 共存或只保留其一
 host = "127.0.0.1"
 port = 5700
 token = ""                       # OneBot 的 access_token,空 = 不鉴权
@@ -96,6 +96,15 @@ message_type = "private"         # private | group
 target_id = 123456789            # 私聊 = QQ 号,群聊 = 群号
 rate_limited = true              # send_msg_rate_limited(500ms 排队防风控)
 timeout = 15
+
+# [[qq_relay]]                    # 可选:QQ 官方机器人中转服务(qq-webhook-relay)
+# url = "http://127.0.0.1:8080"   # 同机部署直连回环地址;远程部署填公网 HTTPS 地址
+# token = ""                      # Authorization: Bearer <token>
+# target_type = "user"            # user(单聊) | group(群聊)
+# openid = ""                     # 通过中转仓库 scripts/get_openid.py 获取
+# image_base_url = "https://example.com/weibo-images"  # 托管 image.cache_dir 的公网基地址
+# timeout = 60                    # 建议 >= 60s(中转端上传超时默认 30s)
+# verify_tls = true               # OpenFrp/反代证书异常时可设为 false
 
 [image]
 mode = "file"                    # file | base64 | url
@@ -111,6 +120,19 @@ text_max_len = 0                 # 0 = 不截断
 ```
 
 完整说明见 [development/02-architecture.md](development/02-architecture.md) §3。
+
+### 使用 `qq-webhook-relay` 说明
+
+- **平滑切换或并存**:删除/注释 `[[onebot]]` 仅留 `[[qq_relay]]` 即可切换;两者同时配置时每条微博会向所有目标广播,且按目标键独立追踪送达状态与失败补发。
+- **防盗链与图片托管(无 Base64)**:`qq_relay` 会忽略 `image.mode = "url"`,始终复用本地下载缓存(`image.cache_dir`)避免腾讯服务器直拉 `sinaimg.cn` 触发 403,然后按 `{image_base_url}/{文件名}` 构造公网 URL 通过 `media[].url` 传给中转服务(不使用 `file_data` Base64)。部署时只需用 Nginx 等静态服务把 `image.cache_dir` 暴露到公网即可:
+  ```nginx
+  location /weibo-images/ {
+      alias /path/to/weibo-qq-webhook/data/images/;
+  }
+  ```
+  注意必须是**公网**可访问的 URL(供腾讯服务器拉取,`127.0.0.1` 不行);QQ 官方文档标注 `file_type=1` 仅支持 `png/jpg`,若遇 `.gif`/`.webp` 需在部署联调时留意是否触发 `850019`。
+- **获取 `openid` / `group_openid`**:在中转仓库运行 `scripts/get_openid.py`(同时监听 `C2C_MESSAGE_CREATE` 和 `GROUP_AT_MESSAGE_CREATE`),填入 `openid` 字段即可。
+- **超时与 TLS**:服务端默认上传超时为 30s,`qq_relay.timeout` 默认 60s;同机部署时 `url` 可直连 `http://127.0.0.1:<端口>`,跨机走 OpenFrp 等 HTTPS 转发若遇证书校验问题可将 `verify_tls` 设为 `false`(默认 `true`)。
 
 ## 命令行
 
@@ -150,9 +172,10 @@ src/weibo_qq_webhook/
 ├── config.py            # TOML 配置加载与校验
 ├── weibo_client.py      # crawl4weibo 封装:增量拉取、文本清洗
 ├── storage.py           # SQLite:去重、保留裁剪、推送状态
-├── message_builder.py   # Post → OneBot11 消息段数组
+├── message_builder.py   # Post → OneBot11 消息段 / qq_relay 文本
 ├── onebot.py            # OneBot11 HTTP 客户端
-├── push.py              # 推送编排:图片三模式、pending 重推
+├── qq_relay.py          # qq-webhook-relay HTTP 客户端
+├── push.py              # 推送编排:图片下载/URL 托管、多目标广播、pending 重推
 └── runner.py            # 单次运行主流程
 scripts/                 # macOS(launchd)/ Windows(schtasks)调度与运行脚本
 launchd/                 # launchd plist 模板

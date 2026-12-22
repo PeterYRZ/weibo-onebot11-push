@@ -156,6 +156,82 @@ target_id = 888
     assert cfg.onebot[0].target_id == 888
 
 
+def test_qq_relay_standalone_and_defaults(tmp_path):
+    p = write_config(
+        tmp_path,
+        """
+[[accounts]]
+uid = "1"
+
+[[qq_relay]]
+url = "https://relay.example.com/"
+token = "sec"
+openid = "USER_OPENID"
+image_base_url = "https://img.example.com/weibo-images/"
+""",
+    )
+    from weibo_qq_webhook.config import target_key
+
+    cfg = Config.load(p)
+    assert cfg.onebot == ()
+    assert len(cfg.qq_relay) == 1
+    relay = cfg.qq_relay[0]
+    assert relay.url == "https://relay.example.com"
+    assert relay.token == "sec"
+    assert relay.target_type == "user"
+    assert relay.openid == "USER_OPENID"
+    assert relay.image_base_url == "https://img.example.com/weibo-images"
+    assert relay.timeout == 60
+    assert relay.verify_tls is True
+    assert target_key(relay) == "qq_relay|https://relay.example.com|user|USER_OPENID"
+
+
+def test_onebot_and_qq_relay_coexist(tmp_path):
+    p = write_config(
+        tmp_path,
+        """
+[[accounts]]
+uid = "1"
+
+[[onebot]]
+target_id = 10001
+
+[[qq_relay]]
+url = "http://127.0.0.1:8080"
+token = "tok"
+target_type = "group"
+openid = "GRP_OPENID"
+verify_tls = false
+timeout = 90
+""",
+    )
+    from weibo_qq_webhook.config import target_key
+
+    cfg = Config.load(p)
+    assert len(cfg.onebot) == 1
+    assert len(cfg.qq_relay) == 1
+    assert cfg.qq_relay[0].verify_tls is False
+    assert cfg.qq_relay[0].timeout == 90
+    assert target_key(cfg.onebot[0]) != target_key(cfg.qq_relay[0])
+
+
+def test_single_qq_relay_table_wrapped(tmp_path):
+    p = write_config(
+        tmp_path,
+        """
+[[accounts]]
+uid = "1"
+
+[qq_relay]
+url = "https://relay.example.com"
+openid = "ABC"
+""",
+    )
+    cfg = Config.load(p)
+    assert len(cfg.qq_relay) == 1
+    assert cfg.qq_relay[0].openid == "ABC"
+
+
 def test_missing_file_raises(tmp_path):
     with pytest.raises(ConfigError, match="配置文件不存在"):
         Config.load(tmp_path / "nope.toml")
@@ -230,6 +306,26 @@ def test_invalid_exclude_pattern_raises(tmp_path):
         (
             "[[accounts]]\nuid = '1'\n[message]\ntext_max_len = -1\n",
             "text_max_len 不能小于 0",
+        ),
+        (
+            "[[accounts]]\nuid = '1'\n[[qq_relay]]\ntarget_type = 'channel'\n",
+            "qq_relay.target_type 非法",
+        ),
+        (
+            "[[accounts]]\nuid = '1'\n[[qq_relay]]\nurl = 'relay.example.com'\n",
+            "qq_relay.url 必须以 http:// 或 https:// 开头",
+        ),
+        (
+            "[[accounts]]\nuid = '1'\n[[qq_relay]]\nimage_base_url = 'img.example.com'\n",
+            "qq_relay.image_base_url 必须以 http:// 或 https:// 开头",
+        ),
+        (
+            "[[accounts]]\nuid = '1'\n[[qq_relay]]\nverify_tls = 'false'\n",
+            "qq_relay.verify_tls 必须是布尔值",
+        ),
+        (
+            "onebot = []\nqq_relay = []\n[[accounts]]\nuid = '1'\n",
+            "至少需要一个推送目标",
         ),
     ],
 )
