@@ -48,6 +48,7 @@ size = "mw690"                   # 下载/直传尺寸:mw690 | mw2000 | large
 max_images_per_msg = 9           # 单条消息最多图片数,超出拆多条
 max_image_mb = 10                # base64 单图上限(MB),超限自动降级 file
 file_uri = false                 # true = file 模式发 file:// URI(裸绝对路径一般即可)
+max_cache_mb = 500               # 图片缓存目录上限(MB),超限按条目删最旧(0 = 不限制)
 
 [message]
 include_url = true               # 消息末尾附微博链接

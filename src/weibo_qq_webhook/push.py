@@ -265,3 +265,71 @@ def push_pending(
             stats["ok"] += 1
             logger.info("帖子 %s 推送成功(%d 目标)", row["id"], total_targets)
     return stats
+
+
+def prune_image_cache(
+    cfg: Config, protected_post_ids: set[str] | None = None
+) -> tuple[int, int]:
+    """按条目(uid_pid)淘汰最旧缓存图片,使 cache_dir 总大小 <= image.max_cache_mb。
+
+    返回 (删除条目数, 释放字节数)。dry_run 或 max_cache_mb=0 时不执行删除;
+    protected_post_ids 中的待推帖(pushed=0)会被跳过。
+    """
+    if cfg.app.dry_run or cfg.image.max_cache_mb <= 0:
+        return (0, 0)
+    cache_dir = cfg.image.cache_dir
+    if not cache_dir.is_dir():
+        return (0, 0)
+
+    limit = cfg.image.max_cache_mb * 1024 * 1024
+    groups: dict[tuple[str, str], list[tuple[Path, int, float]]] = {}
+    total = 0
+    for entry in cache_dir.iterdir():
+        if not entry.is_file():
+            continue
+        parts = entry.stem.split("_")
+        if len(parts) < 3:
+            continue
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        groups.setdefault((parts[0], parts[1]), []).append((entry, st.st_size, st.st_mtime))
+        total += st.st_size
+
+    if total <= limit:
+        return (0, 0)
+
+    protected = protected_post_ids or set()
+    ordered = sorted(
+        groups.items(), key=lambda item: max(mtime for _, _, mtime in item[1])
+    )
+    deleted_entries = 0
+    freed_bytes = 0
+    for (_, pid), files in ordered:
+        if total <= limit:
+            break
+        if pid in protected:
+            continue
+        entry_freed = 0
+        for path, size, _ in files:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("删除缓存图片失败 %s: %s", path, exc)
+                continue
+            entry_freed += size
+        if entry_freed:
+            total -= entry_freed
+            freed_bytes += entry_freed
+            deleted_entries += 1
+
+    if deleted_entries:
+        logger.info(
+            "图片缓存清理:删除 %d 条(释放 %.2fMB),当前约 %.2fMB(上限 %dMB)",
+            deleted_entries,
+            freed_bytes / (1024 * 1024),
+            total / (1024 * 1024),
+            cfg.image.max_cache_mb,
+        )
+    return (deleted_entries, freed_bytes)

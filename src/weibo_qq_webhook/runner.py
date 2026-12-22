@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 
 from .config import Config
-from .push import push_pending
+from .push import prune_image_cache, push_pending
 from .storage import Storage
 from .weibo_client import (
     WeiboAPI,
@@ -68,4 +68,7 @@ def run(cfg: Config, client: WeiboAPI | None = None) -> int:
         targets_n = len(cfg.onebot) + len(cfg.qq_relay)
         suffix = f"(目标 {targets_n} 个)" if targets_n > 1 else ""
         logger.info("推送:成功 %d 条,失败 %d 条%s", stats["ok"], stats["failed"], suffix)
+        if not cfg.app.dry_run and cfg.image.max_cache_mb > 0:
+            protected = {r["id"] for r in storage.pending_posts()}
+            prune_image_cache(cfg, protected_post_ids=protected)
     return 0

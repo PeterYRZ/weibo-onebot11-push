@@ -49,6 +49,35 @@ launchctl kickstart -k gui/$(id -u)/com.weibo.qq-webhook   # 立即触发一次
 ./scripts/install_launchd.sh --uninstall     # 卸载
 ```
 
+## Docker 部署(云服务器 + `qq-webhook-relay`)
+
+容器内常驻轮询(默认 `POLL_INTERVAL=600` 秒),默认 `network_mode: host` 直连宿主机 `127.0.0.1` 的 `qq-webhook-relay`:
+
+```bash
+# 1. 准备挂载目录与配置文件
+mkdir -p data/images logs state
+cp config.example.toml config.toml
+# 编辑 config.toml:
+#   - [weibo].cookie_storage_path = "state/weibo_storage_state.json"
+#   - 启用 [[qq_relay]] (url = "http://127.0.0.1:8080", 填 token / openid / image_base_url)
+#   - 注释或删除 [[onebot]]
+
+# 2. 从 PC/Mac 迁移旧数据
+#    - 停掉 PC 端定时任务,避免重复推送
+#    - 拷贝 data/weibo.db 到 ./data/weibo.db(含 seen_ids,不会重推历史帖)
+#    - 拷贝登录态到 ./state/weibo_storage_state.json(云服务器无 GUI 无法弹窗登录)
+
+# 3. 构建并先试运行一轮(传入参数时单次执行后退出)
+docker compose build
+docker compose run --rm weibo-qq-webhook --dry-run
+
+# 4. 启动常驻轮询并查看日志
+docker compose up -d
+docker compose logs -f
+```
+
+宿主机 Nginx 只需暴露 `./data/images/` 供腾讯服务器拉取 `media[].url`,图片缓存上限由 `[image].max_cache_mb`(默认 `500`,按条目从旧到新清理,跳过待推帖)自动控制。
+
 ## Windows 部署
 
 生产部署在 Windows(与 OneBot11 服务器同机)。完整步骤、联调 checklist 与排查表见 [development/04-deployment.md](development/04-deployment.md):
@@ -113,6 +142,7 @@ size = "mw690"                   # mw690 | mw2000 | large
 max_images_per_msg = 9           # 超出拆多条
 max_image_mb = 10                # base64 单图上限,超限降级 file
 file_uri = false
+max_cache_mb = 500               # 图片缓存目录上限(MB),超限按条目删最旧(0 = 不限制)
 
 [message]
 include_url = true

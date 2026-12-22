@@ -212,3 +212,96 @@ def test_partial_failure_retries_only_failed_target(multi_cfg, storage):
     push_pending(multi_cfg, storage, sender=lambda t, segs: sent.append(t.target_id))
     assert sent == [10001]  # 只补发 A
     assert storage.pending_posts() == []
+
+
+# ---------- 图片缓存限额清理 ----------
+
+
+def _write_sized(path, size: int, mtime: float):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"a" * size)
+    import os
+
+    os.utime(path, (mtime, mtime))
+
+
+def test_prune_image_cache_evicts_oldest_entries_and_protects_pending(tmp_path):
+    import dataclasses
+
+    from weibo_qq_webhook.push import prune_image_cache
+
+    cache_dir = tmp_path / "images"
+    half_mb = 512 * 1024
+    # 3 条帖子: p1(最旧, 2张共 1MB), p2(次旧但待推保护, 1张 1MB), p3(最新, 1张 1MB)
+    # 总计 3MB, 上限 1MB → 只应删除 p1(整条2张), 保留 p2(待推保护) 和 p3
+    _write_sized(cache_dir / "u1_p1_0.jpg", half_mb, 100)
+    _write_sized(cache_dir / "u1_p1_1.jpg", half_mb, 110)
+    _write_sized(cache_dir / "u1_p2_0.jpg", 2 * half_mb, 200)
+    _write_sized(cache_dir / "u1_p3_0.jpg", 2 * half_mb, 300)
+    # 非约定命名文件不参与清理
+    _write_sized(cache_dir / "keepme.txt", 1024, 50)
+
+    (tmp_path / "config.toml").write_text(
+        """
+[[accounts]]
+uid = "u1"
+
+[image]
+cache_dir = "images"
+max_cache_mb = 2
+""",
+        encoding="utf-8",
+    )
+    cfg = Config.load(tmp_path / "config.toml")
+
+    # dry_run 不删除
+    dry_cfg = dataclasses.replace(cfg, app=dataclasses.replace(cfg.app, dry_run=True))
+    assert prune_image_cache(dry_cfg, protected_post_ids={"p2"}) == (0, 0)
+    assert (cache_dir / "u1_p1_0.jpg").exists()
+
+    # max_cache_mb=0 不限制
+    unlimited_cfg = dataclasses.replace(
+        cfg, image=dataclasses.replace(cfg.image, max_cache_mb=0)
+    )
+    assert prune_image_cache(unlimited_cfg, protected_post_ids={"p2"}) == (0, 0)
+
+    # 正常清理: 删除 p1 整条(2张), 总大小 3MB → 2MB 达标, 保留 p2/p3/keepme
+    deleted_entries, freed = prune_image_cache(cfg, protected_post_ids={"p2"})
+    assert deleted_entries == 1
+    assert freed == 2 * half_mb
+    assert not (cache_dir / "u1_p1_0.jpg").exists()
+    assert not (cache_dir / "u1_p1_1.jpg").exists()
+    assert (cache_dir / "u1_p2_0.jpg").exists()
+    assert (cache_dir / "u1_p3_0.jpg").exists()
+    assert (cache_dir / "keepme.txt").exists()
+
+    # 再将上限设为 1MB: p2 受保护跳过, 删掉 p3(1MB)
+    tight_cfg = dataclasses.replace(
+        cfg, image=dataclasses.replace(cfg.image, max_cache_mb=1)
+    )
+    deleted_entries, freed = prune_image_cache(tight_cfg, protected_post_ids={"p2"})
+    assert deleted_entries == 1
+    assert freed == 2 * half_mb
+    assert (cache_dir / "u1_p2_0.jpg").exists()
+    assert not (cache_dir / "u1_p3_0.jpg").exists()
+
+
+def test_prune_image_cache_under_limit_is_noop(tmp_path):
+    from weibo_qq_webhook.push import prune_image_cache
+
+    cache_dir = tmp_path / "images"
+    _write_sized(cache_dir / "u1_p1_0.jpg", 1024, 100)
+    (tmp_path / "config.toml").write_text(
+        """
+[[accounts]]
+uid = "u1"
+
+[image]
+cache_dir = "images"
+max_cache_mb = 500
+""",
+        encoding="utf-8",
+    )
+    cfg = Config.load(tmp_path / "config.toml")
+    assert prune_image_cache(cfg) == (0, 0)
+    assert (cache_dir / "u1_p1_0.jpg").exists()

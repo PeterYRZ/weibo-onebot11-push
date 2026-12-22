@@ -94,6 +94,7 @@ class ImageConfig:
     max_images_per_msg: int
     max_image_mb: int
     file_uri: bool
+    max_cache_mb: int = 500
 
 
 @dataclass(frozen=True)
@@ -219,6 +220,7 @@ class Config:
             ),
             max_image_mb=_require_int(image_raw, "max_image_mb", 10, min_value=1),
             file_uri=bool(image_raw.get("file_uri", False)),
+            max_cache_mb=_require_int(image_raw, "max_cache_mb", 500, min_value=0),
         )
 
         message_raw = raw.get("message", {})

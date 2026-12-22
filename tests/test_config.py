@@ -41,6 +41,7 @@ uid = "7745672941"
     assert cfg.image.mode == "file"
     assert cfg.image.size == "mw690"
     assert cfg.image.max_images_per_msg == 9
+    assert cfg.image.max_cache_mb == 500
     assert cfg.message.include_url is True
     assert cfg.message.text_max_len == 0
 
@@ -306,6 +307,10 @@ def test_invalid_exclude_pattern_raises(tmp_path):
         (
             "[[accounts]]\nuid = '1'\n[message]\ntext_max_len = -1\n",
             "text_max_len 不能小于 0",
+        ),
+        (
+            "[[accounts]]\nuid = '1'\n[image]\nmax_cache_mb = -1\n",
+            "max_cache_mb 不能小于 0",
         ),
         (
             "[[accounts]]\nuid = '1'\n[[qq_relay]]\ntarget_type = 'channel'\n",
